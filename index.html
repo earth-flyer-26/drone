@@ -183,7 +183,7 @@
     <button id="keySave" type="button">保存して読み込む</button>
     <button id="keyClear" type="button">削除</button>
   </div>
-  <p>地図データ：Google（Map Tiles API）。地名検索：© OpenStreetMap contributors（Nominatim）、Wikipedia 日本語版、国土地理院 地名検索API。住所表示：国土地理院 逆ジオコーダ。起伏モード：国土地理院（標高タイル・色別標高図・陰影起伏図）。地図モード：国土地理院（標高タイル・標準地図）。</p>
+  <p>地図データ：Google（Map Tiles API）。地名検索：© OpenStreetMap contributors（Nominatim、Photon）、Wikipedia 日本語版、国土地理院 地名検索API。住所表示：国土地理院 逆ジオコーダ。起伏モード：国土地理院（標高タイル・色別標高図・陰影起伏図）。地図モード：国土地理院（標高タイル・標準地図）。</p>
 </div>
 
 <div id="addr" class="hud panel" aria-live="polite" hidden></div>
@@ -406,7 +406,7 @@
     me.u = oloc.z;
     me.h0 = camera.heading; me.p0 = camera.pitch; me.t = 0;   // 向きは最初の1.5秒でなめらかに中心へ向ける
     me.ready = true;
-    toast(label + "周りを回ります（1周約" + ORBIT_SEC + "秒）。操作すると止まります。", 2000);
+    toast(label + "周りを回ります（1周約" + ORBIT_SEC + "秒）。操作すると止まります。", 1500);
   }
   function stepOrbit(dt) {
     const o = orbit;
@@ -420,7 +420,7 @@
     camera.setView({ destination: opos, orientation: { heading, pitch, roll: 0 } });
   }
   orbitBtn.onclick = () => {
-    if (orbit) { stopOrbit(); toast("周回を止めました。", 1500); return; }
+    if (orbit) { stopOrbit(); toast("周回を止めました。", 1000); return; }
     if (flying) return;
     northing = false;
     startOrbit();
@@ -457,9 +457,9 @@
     $("gAglRow").hidden = !follow;
     if (follow) {
       startFollow();
-      toast("地面から " + Math.round(aglTarget) + " m の高さを保ちます。▲▼で高さを変えられます。", 2000);
+      toast("地面から " + Math.round(aglTarget) + " m の高さを保ちます。▲▼で高さを変えられます。", 1500);
     } else {
-      toast("高さの自動調整を止めました。", 1500);
+      toast("高さの自動調整を止めました。", 1000);
     }
   };
 
@@ -548,13 +548,13 @@
     setGsiMode(gsiMode === "relief" ? null : "relief");
     toast(gsiMode
       ? "起伏モード：国土地理院の標高データで地形を表示しています（日本国内のみ。建物や木は表示されません）。"
-      : "Google の3D地図に戻しました。", gsiMode ? 2000 : 1500);
+      : "Google の3D地図に戻しました。", gsiMode ? 1500 : 1000);
   };
   $("mapBtn").onclick = () => {
     setGsiMode(gsiMode === "map" ? null : "map");
     toast(gsiMode
       ? "地図モード：国土地理院の地図を地形に重ねて表示しています（日本国内のみ）。真上近くから見下ろすと文字が読みやすくなります。"
-      : "Google の3D地図に戻しました。", gsiMode ? 2000 : 1500);
+      : "Google の3D地図に戻しました。", gsiMode ? 1500 : 1000);
   };
 
   // ---- 機体の真下の住所（国土地理院の逆ジオコーダ。町丁目まで）。ボタンを押したときに1回だけ調べ、動き出したら消す ----
@@ -656,6 +656,24 @@
     });
   }
 
+  // 日本語の検索語のとき、名前に検索語の頭2文字を含まない結果（近い文字を無理に拾った無関係な地名）を省く
+  function relevant(q, list) {
+    if (!/[぀-ヿ一-鿿]/.test(q)) return list;
+    const norm = (t) => t.replace(/[・\s　]/g, "");
+    const heads = q.split(/[\s　]+/).map(norm).filter((w) => w.length >= 2).map((w) => w.slice(0, 2));
+    return heads.length ? list.filter((p) => heads.some((h) => norm(p.name).includes(h))) : list;
+  }
+
+  // Photon（OpenStreetMap のデータを頭の一致で引ける無料サービス）：「押戸石」まで入れれば「押戸石の丘」が出る
+  async function searchPhoton(q) {
+    const res = await fetch("https://photon.komoot.io/api/?limit=5&lat=36&lon=138&q=" + encodeURIComponent(q));
+    return ((await res.json()).features || []).filter((f) => f.properties.name).map((f) => {
+      const p = f.properties, name = p.name;
+      const area = [p.state, p.city || p.county, p.district].filter(Boolean);
+      return { name, area: area.filter((s) => s !== name).join(" "), lon: f.geometry.coordinates[0], lat: f.geometry.coordinates[1], src: "OSM" };
+    });
+  }
+
   // 日本語版ウィキペディア：観光地・名所に強い。位置情報のある記事だけを使う
   async function searchWiki(q) {
     const url = "https://ja.wikipedia.org/w/api.php?action=query&format=json&origin=*&generator=search&gsrlimit=10&prop=coordinates%7Cdescription&colimit=max&gsrsearch=" + encodeURIComponent(q);
@@ -678,7 +696,7 @@
     goBtn.disabled = true;   // OpenStreetMap の利用規約（1秒に1回まで）を守るため、続けて押せないようにする
     closeResults();
     const t0 = Date.now();
-    let [osm, wiki, gsi] = await Promise.allSettled([searchOsm(q), searchWiki(q), searchGsi(q)]);
+    let [osm, wiki, gsi, photon] = await Promise.allSettled([searchOsm(q), searchWiki(q), searchGsi(q), searchPhoton(q)]);
     // OSM は空白で区切った言葉を別々の単語として探すため、「泉水 キャンプ」では見つからず「泉水キャンプ」なら見つかることがある。
     // 空白入りで OSM が0件だったときだけ、空白を抜いてもう一度聞く（1秒1回の決まりを守るため、前の問い合わせから1秒あける）
     const joined = q.replace(/[\s　]+/g, "");
@@ -687,11 +705,11 @@
       [osm] = await Promise.allSettled([searchOsm(joined)]);
     }
     setTimeout(() => { goBtn.disabled = false; }, 1000);
-    if (osm.status === "rejected" && wiki.status === "rejected" && gsi.status === "rejected") { toast("地名検索に失敗しました。インターネット接続を確認してください。", 3500); return; }
+    if (osm.status === "rejected" && wiki.status === "rejected" && gsi.status === "rejected" && photon.status === "rejected") { toast("地名検索に失敗しました。インターネット接続を確認してください。", 3500); return; }
 
-    // ウィキペディア（記事名で絞っているので外れが少ない）、OpenStreetMap、国土地理院の順に並べ、ほぼ同じ場所（300m以内）の重複は省く
+    // ウィキペディア（記事名で絞っているので外れが少ない）、OpenStreetMap、Photon（OSM の頭一致検索）、国土地理院の順に並べ、ほぼ同じ場所（300m以内）の重複は省く
     const list = [];
-    for (const p of [...(wiki.value || []), ...(osm.value || []), ...(gsi.value || [])]) {
+    for (const p of [...(wiki.value || []), ...relevant(q, osm.value || []), ...relevant(q, photon.value || []), ...(gsi.value || [])]) {
       if (!list.some((o) => Math.abs(o.lat - p.lat) < 0.003 && Math.abs(o.lon - p.lon) < 0.0035 && o.name === p.name)) list.push(p);
     }
     if (!list.length) { toast("「" + q + "」は見つかりませんでした。別の言い方でお試しください。", 3500); return; }
@@ -708,7 +726,7 @@
     });
     const foot = document.createElement("div");
     foot.className = "foot";
-    foot.innerHTML = '<span>検索：© OpenStreetMap contributors／Wikipedia／国土地理院</span><button type="button" aria-label="候補を閉じる">×</button>';
+    foot.innerHTML = '<span>検索：© OpenStreetMap contributors／Photon／Wikipedia／国土地理院</span><button type="button" aria-label="候補を閉じる">×</button>';
     foot.querySelector("button").onclick = closeResults;
     resultsEl.append(foot);
     resultsEl.hidden = false;
