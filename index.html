@@ -340,7 +340,8 @@
       const e = Math.cos(heading) * side + Math.sin(heading) * fwd;
       const n = -Math.sin(heading) * side + Math.cos(heading) * fwd;
       // 対地高度維持中は ▲▼ で「保つ高さ」を変え、上下の移動はあとでまとめて行う
-      if (following) aglTarget = Math.max(AGL_MIN, aglTarget + vert * v * 0.6);
+      // 下げられるのは30mまで（今の高さが30m未満なら、その高さまで）
+      if (following) aglTarget = Math.max(Math.min(aglTarget, AGL_MIN), aglTarget + vert * v * 0.6);
       Cesium.Cartesian3.fromElements(e * v, n * v, following ? 0 : vert * v * 0.6, off);
       Cesium.Transforms.eastNorthUpToFixedFrame(camera.positionWC, Cesium.Ellipsoid.WGS84, scratch);
       Cesium.Matrix4.multiplyByPoint(scratch, off, wv);
@@ -428,13 +429,14 @@
 
   // ---- 対地高度維持（真下の地面・建物からの高さを保つ） ----
   const AGL_MIN = 30;
-  let follow = false, flying = false, aglTarget = 0, groundH;
+  let follow = false, flying = false, aglTarget = 0, groundH, groundLast, groundSeen = 0;   // groundLast/Seen：直前に測れた地面の高さと、その時刻
   const gc = new Cesium.Cartographic();
   // 真下の高さは、読み込み済みの3D地図から測る（描画の外で0.1秒おき。測れないときは undefined）
   // 起伏モードでは、国土地理院の地形から直接読む（軽い）
   function measureGround() {
     if (reliefOn) groundH = scene.globe.getHeight(camera.positionCartographic);
     else groundH = tileset && scene.sampleHeightSupported ? scene.sampleHeight(camera.positionCartographic) : undefined;
+    if (groundH !== undefined) { groundLast = groundH; groundSeen = Date.now(); }
     return groundH;
   }
   setInterval(() => { if (follow) measureGround(); }, 100);
@@ -446,16 +448,19 @@
     c.height += diff * Math.min(1, dt * (diff > 0 ? 4 : 1.2));
     Cesium.Cartographic.toCartesian(c, Cesium.Ellipsoid.WGS84, pos);
   }
+  // 今の地面からの高さを、そのまま保つ高さにする（30m未満でも引き上げない）。測れなければ false
   function startFollow() {
-    const gh = measureGround();
-    aglTarget = Math.max(AGL_MIN, gh === undefined ? AGL_MIN : camera.positionCartographic.height - gh);
+    const gh = measureGround() ?? (Date.now() - groundSeen < 2000 ? groundLast : undefined);   // 測れなかった瞬間は、2秒以内に測れた値を使う
+    if (gh === undefined) return false;
+    aglTarget = Math.max(1, camera.positionCartographic.height - gh);
+    return true;
   }
   $("aglBtn").onclick = () => {
+    if (!follow && !startFollow()) { toast("地面の高さを測れないため、高さ維持を始められません。", 2500); return; }
     follow = !follow;
     $("aglBtn").classList.toggle("on", follow);
     $("aglBtn").setAttribute("aria-pressed", follow);
     if (follow) {
-      startFollow();
       toast("地面から " + Math.round(aglTarget) + " m の高さを保ちます。▲▼で高さを変えられます。", 1500);
     } else {
       toast("高さの自動調整を止めました。", 1000);
