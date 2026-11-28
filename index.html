@@ -134,7 +134,7 @@
       高度 <b id="gAlt">---</b> m<br>
       方位 <b id="gHead">---</b><br>
       傾き <b id="gPitch">---</b>°
-      <span id="gAglRow" hidden><br>対地 <b id="gAgl">---</b> m</span>
+      <span id="gAglRow"><br>対地 <b id="gAgl">---</b> m</span>
     </div>
   </div>
 </div>
@@ -454,7 +454,6 @@
     follow = !follow;
     $("aglBtn").classList.toggle("on", follow);
     $("aglBtn").setAttribute("aria-pressed", follow);
-    $("gAglRow").hidden = !follow;
     if (follow) {
       startFollow();
       toast("地面から " + Math.round(aglTarget) + " m の高さを保ちます。▲▼で高さを変えられます。", 1500);
@@ -603,7 +602,8 @@
     $("gAlt").textContent = Math.round(c.height).toLocaleString();
     $("gHead").textContent = dirs[Math.round(h / 45) % 8] + " " + Math.round(h) + "°";
     $("gPitch").textContent = Math.round(R(camera.pitch));
-    if (follow) $("gAgl").textContent = groundH === undefined ? "---" : Math.round(c.height - groundH).toLocaleString();
+    if (!follow) measureGround();   // 高さ維持中は0.1秒おきに測っているので、オフのときだけここで測る
+    $("gAgl").textContent = groundH === undefined ? "---" : Math.round(c.height - groundH).toLocaleString();
     if (document.activeElement !== pitchEl) pitchEl.value = Math.round(R(camera.pitch));
   }, 200);
 
