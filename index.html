@@ -616,6 +616,27 @@
       return typeof e === "number" ? e : null;
     } catch (err) { return null; }
   }
+  // ---- ピン：飛んだ先、またはタップした地点に1本だけ立てる。次の検索・タップまで動かない ----
+  const PIN_SVG = '<svg xmlns="http://www.w3.org/2000/svg" width="34" height="46" viewBox="0 0 34 46"><path d="M17 45C17 45 3 28 3 16a14 14 0 0 1 28 0c0 12-14 29-14 29z" fill="#e53935" stroke="#fff" stroke-width="2.5"/><circle cx="17" cy="16" r="5.5" fill="#fff"/></svg>';
+  let pin = null, pinSeq = 0;
+  // h は地面の高さ（楕円体の高さ）。わからないときは Google の3D地図から求める
+  async function setPin(lon, lat, label, h) {
+    const seq = ++pinSeq;
+    if (h === undefined) {
+      try { h = await Promise.race([scene.sampleHeightMostDetailed([Cesium.Cartographic.fromDegrees(lon, lat)]).then((r) => r[0].height), new Promise((_, no) => setTimeout(no, 3000))]); } catch (e) { h = undefined; }
+    }
+    if (seq !== pinSeq) return;   // 後から立てたピンを優先
+    const position = Cesium.Cartesian3.fromDegrees(lon, lat, h ?? 0);
+    if (!pin) {
+      pin = viewer.entities.add({
+        billboard: { image: "data:image/svg+xml;charset=utf-8," + encodeURIComponent(PIN_SVG), verticalOrigin: Cesium.VerticalOrigin.BOTTOM, disableDepthTestDistance: Infinity },
+        label: { font: "600 14px sans-serif", fillColor: Cesium.Color.WHITE, outlineColor: Cesium.Color.BLACK, outlineWidth: 4, style: Cesium.LabelStyle.FILL_AND_OUTLINE, verticalOrigin: Cesium.VerticalOrigin.BOTTOM, pixelOffset: new Cesium.Cartesian2(0, -50), disableDepthTestDistance: Infinity }
+      });
+    }
+    pin.position = position;
+    pin.label.text = label;
+    scene.requestRender();
+  }
   async function flyToPlace(lon, lat, name) {
     // 飛んでいる間は対地高度維持を休み、着いたらその場の高さを保ち直す
     stopOrbit();
@@ -625,8 +646,23 @@
     // 目的地と、そこを眺める位置（少し南）の地面のうち高い方から 450m 上へ。山の中に入らないようにする
     const [a, b] = await Promise.all([elevation(lon, lat), elevation(lon, lat - 0.0045)]);
     const ground = a === null && b === null ? 0 : Math.max(a ?? -Infinity, b ?? -Infinity) + GEOID;
+    setPin(lon, lat, name, a === null ? undefined : a + GEOID);
     camera.flyTo({ destination: Cesium.Cartesian3.fromDegrees(lon, lat - 0.0045, ground + 450), orientation: { heading: 0, pitch: D(-30), roll: 0 }, duration: 3, complete: done, cancel: done });
   }
+
+  // 地図を軽くタップしたら、そこへピンを移す（ドラッグ・ピンチ・長押し・飛行中は対象外）
+  let tap = null;
+  viewer.canvas.addEventListener("pointerdown", (e) => { tap = e.isPrimary ? { x: e.clientX, y: e.clientY, t: Date.now() } : null; });
+  viewer.canvas.addEventListener("pointerup", (e) => {
+    const t = tap; tap = null;
+    if (!t || flying || Math.hypot(e.clientX - t.x, e.clientY - t.y) > 8 || Date.now() - t.t > 400) return;
+    const r = viewer.canvas.getBoundingClientRect();
+    const p = scene.pickPosition(new Cesium.Cartesian2(e.clientX - r.left, e.clientY - r.top));
+    if (!p) { toast("ここにはピンを立てられません。", 1500); return; }
+    const c = Cesium.Cartographic.fromCartesian(p);
+    const lon = R(c.longitude), lat = R(c.latitude);
+    setPin(lon, lat, lat.toFixed(6) + ", " + lon.toFixed(6), c.height);
+  });
 
   // ---- 地名検索（OpenStreetMap の Nominatim と国土地理院の両方に聞き、候補から選ぶ） ----
   // 国土地理院の結果に「福岡県那珂川市」を添えるため、市区町村コードの一覧を初回の検索時に1回だけ読む（文字列として読むだけで実行しない）
@@ -692,6 +728,9 @@
     e.preventDefault();
     const q = $("q").value.trim();
     if (!q) { toast("場所の名前を入れてください。", 2500); return; }
+    // 「緯度, 経度」の形（Google マップなどの表記）は、検索せずその地点へそのまま飛ぶ
+    const ll = q.match(/^(-?\d+(?:\.\d+)?)\s*[,，、\s]\s*(-?\d+(?:\.\d+)?)$/);
+    if (ll && Math.abs(+ll[1]) <= 90 && Math.abs(+ll[2]) <= 180) { go({ name: ll[1] + ", " + ll[2], area: "", lon: +ll[2], lat: +ll[1] }); return; }
     if (goBtn.disabled) return;
     goBtn.disabled = true;   // OpenStreetMap の利用規約（1秒に1回まで）を守るため、続けて押せないようにする
     closeResults();
