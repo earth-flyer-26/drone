@@ -705,7 +705,31 @@
     if (e.pin) setPin(e.pin.lon, e.pin.lat, e.pin.label, e.pin.h);
     lastPlace = e.place;
     toast(delta < 0 ? "ひとつ前の視点へ戻ります" : "ひとつ先の視点へ進みます", 1500);
-    flyView(e.view.destination, e.view.heading, e.view.pitch, flySec);
+    flyViewTurn(e.view.destination, e.view.heading, e.view.pitch);
+  }
+  // 進む・戻る用：500m以上離れているとき、①その場で行き先の方へ向く ②向きを保って飛ぶ ③着いたら、その視点の元の向きへ回る。近いときは従来どおり飛びながら向く
+  function flyViewTurn(destination, heading, pitch) {
+    flying = true; turning = null;
+    const done = () => setTimeout(() => { flying = false; if (follow) startFollow(); }, 0);
+    const cp = camera.positionCartographic, tp = Cesium.Cartographic.fromCartesian(destination);
+    const east = (R(tp.longitude) - R(cp.longitude)) * Math.cos(cp.latitude), north = R(tp.latitude) - R(cp.latitude);
+    if (Math.hypot(east, north) * 6378137 * Math.PI / 180 < 500) {
+      camera.flyTo({ destination, orientation: { heading, pitch, roll: 0 }, duration: flySec, complete: done, cancel: done });
+      return;
+    }
+    const bearing = Math.atan2(east, north);
+    turning = {
+      to: bearing,
+      done: (stopped) => {
+        if (stopped) { done(); return; }
+        setTimeout(() => camera.flyTo({
+          destination, orientation: { heading: bearing, pitch, roll: 0 }, duration: flySec,
+          complete: () => { turning = { to: heading, done }; scene.requestRender(); },
+          cancel: done
+        }), 0);
+      }
+    };
+    scene.requestRender();
   }
   backBtn.onclick = () => trailGo(-1);
   fwdBtn.onclick = () => trailGo(1);
