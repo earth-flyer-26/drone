@@ -345,7 +345,7 @@
       Cesium.Cartesian3.fromElements(e * v, n * v, following ? 0 : vert * v * 0.6, off);
       Cesium.Transforms.eastNorthUpToFixedFrame(camera.positionWC, Cesium.Ellipsoid.WGS84, scratch);
       Cesium.Matrix4.multiplyByPoint(scratch, off, wv);
-      if (following) followGround(wv, dt);
+      if (following) followGround(wv, dt, vert !== 0);   // ▲▼を押している間は直接動かし、手を放すとその場で止まる
       camera.setView({ destination: wv, orientation: { heading, pitch: D(pitchDeg), roll: 0 } });
       pitchEl.value = Math.round(pitchDeg);
     }
@@ -440,12 +440,13 @@
     return groundH;
   }
   setInterval(() => { if (follow) measureGround(); }, 100);
-  function followGround(pos, dt) {
+  function followGround(pos, dt, direct) {
     if (groundH === undefined) return;   // 測れないうちは今の高度のまま
     const c = Cesium.Cartographic.fromCartesian(pos, Cesium.Ellipsoid.WGS84, gc);
     const diff = groundH + aglTarget - c.height;
-    // 上がるのは速め、下がるのはゆっくり（急な上下を和らげる）
-    c.height += diff * Math.min(1, dt * (diff > 0 ? 4 : 1.2));
+    // ▲▼を押している間は目標の高さへそのまま動かす（後追いにすると、手を放した後も進み続けるため）
+    // 押していないときは、上がるのは速め、下がるのはゆっくり（急な上下を和らげる）
+    c.height += direct ? diff : diff * Math.min(1, dt * (diff > 0 ? 4 : 1.2));
     Cesium.Cartographic.toCartesian(c, Cesium.Ellipsoid.WGS84, pos);
   }
   // 今の地面からの高さを、そのまま保つ高さにする（30m未満でも引き上げない）。測れなければ false
