@@ -226,13 +226,16 @@
   camera.setView({ destination: Cesium.Cartesian3.fromDegrees(139.7671, 35.6705, 420), orientation: { heading: 0, pitch: D(-25), roll: 0 } });
 
   let tileset = null, reliefOn = false;
+  // Google の出典：全文が1行に収まる幅（約640px超）では画面に出し、狭いときだけ「Data attribution」のボタンにまとめる
+  const CREDIT_WIDE_PX = 640, creditsOnScreen = () => innerWidth > CREDIT_WIDE_PX;
+  addEventListener("resize", () => { if (tileset) { tileset.showCreditsOnScreen = creditsOnScreen(); scene.requestRender(); } });
   async function loadTiles() {
     const key = store.get(KEY, "");
     if (tileset) { scene.primitives.remove(tileset); tileset = null; }
     if (!key) { toast("上の ⓘ から API キーを登録すると、地図が表示されます。"); return; }
     toast("地図を読み込んでいます…");
     try {
-      tileset = await Cesium.Cesium3DTileset.fromUrl("https://tile.googleapis.com/v1/3dtiles/root.json?key=" + encodeURIComponent(key), { showCreditsOnScreen: false });
+      tileset = await Cesium.Cesium3DTileset.fromUrl("https://tile.googleapis.com/v1/3dtiles/root.json?key=" + encodeURIComponent(key), { showCreditsOnScreen: creditsOnScreen() });
       tileset.show = !reliefOn;   // 起伏モード中に読み込みが終わったら、隠したままにする
       scene.primitives.add(tileset);
       scene.requestRender();
