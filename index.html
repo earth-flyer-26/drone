@@ -81,6 +81,8 @@
 
   #tilt { left: 50%; transform: translateX(-50%); bottom: calc(44px + env(safe-area-inset-bottom, 0px)); padding: 8px 14px; white-space: nowrap; display: flex; align-items: center; gap: 10px; font-size: 12px; color: var(--muted); }
   #tilt input { width: 140px; accent-color: var(--accent); }
+  /* スマホの横向きは、Google の出典を「Data attribution」にまとめるので、スライダーを下端に置く */
+  @media (pointer: coarse) and (max-height: 500px) and (min-width: 521px) { #tilt { bottom: calc(6px + env(safe-area-inset-bottom, 0px)); } }
 
   .sheet { top: calc(12px + env(safe-area-inset-top, 0px)); right: 64px; width: min(340px, calc(100vw - 76px)); box-sizing: border-box; padding: 14px; background: var(--panel-solid); font-size: 14px; }
   .sheet h2 { font-size: 15px; font-weight: 600; margin: 0 0 10px; }
@@ -227,7 +229,8 @@
 
   let tileset = null, reliefOn = false;
   // Google の出典：全文が1行に収まる幅（約640px超）では画面に出し、狭いときだけ「Data attribution」のボタンにまとめる
-  const CREDIT_WIDE_PX = 640, creditsOnScreen = () => innerWidth > CREDIT_WIDE_PX;
+  // スマホの横向き（タッチ操作で高さ500px以下）も、下端の傾きスライダーと重なって全文が出せないため、ボタンにまとめる
+  const CREDIT_WIDE_PX = 640, creditsOnScreen = () => innerWidth > CREDIT_WIDE_PX && !matchMedia("(pointer: coarse) and (max-height: 500px)").matches;
   addEventListener("resize", () => { if (tileset) { tileset.showCreditsOnScreen = creditsOnScreen(); scene.requestRender(); } });
   async function loadTiles() {
     const key = store.get(KEY, "");
@@ -330,7 +333,9 @@
 
     const following = follow && !flying;
     if (turn || flying) northing = false;   // 自分で旋回したら「北を向く」は取りやめ
-    if (fwd || side || vert || turn || tiltKey || following || northing || pitchDeg !== R(camera.pitch)) {
+    // 飛行の前後の回転（その場で目的地へ向く／着いて北を向く）：操作したらその場で止める
+    if (turning && (fwd || side || vert || turn || tiltKey)) { const t = turning; turning = null; t.done(true); }
+    if (fwd || side || vert || turn || tiltKey || following || northing || turning || pitchDeg !== R(camera.pitch)) {
       // 高いところほど速く飛ぶ
       const v = speeds[speedIdx] * Math.max(1, carto.height / 300) * dt;
       heading += D(26.25) * turn * dt;
@@ -338,6 +343,11 @@
         // 近い向きの回り方で、毎秒120度まで北へ回る
         const d = Cesium.Math.negativePiToPi(-heading), step = D(120) * dt;
         if (Math.abs(d) <= step) { heading = 0; northing = false; } else heading += Math.sign(d) * step;
+      }
+      if (turning) {
+        // 毎秒120度で、近い回り方で目標の向きへ。着いたら次の段階へ
+        const d = Cesium.Math.negativePiToPi(turning.to - heading), step = D(120) * dt;
+        if (Math.abs(d) <= step) { heading = turning.to; const t = turning; turning = null; t.done(false); } else heading += Math.sign(d) * step;
       }
       pitchDeg = Cesium.Math.clamp(pitchDeg + 45 * tiltKey * dt, -89, 0);
       const e = Math.cos(heading) * side + Math.sin(heading) * fwd;
@@ -355,7 +365,7 @@
   });
 
   // ---- コンパス（北を上に固定し、進行方向を矢印で示す。押すと北を向く） ----
-  let northing = false;
+  let northing = false, turning = null;   // turning：飛行の前後の回転 { to: 目標の向き, done: 終わったときの処理(止められたら true) }
   const needle = $("needle");
   scene.postRender.addEventListener(() => { needle.setAttribute("transform", "rotate(" + R(camera.heading).toFixed(1) + ")"); });
   $("compass").onclick = () => { if (!flying) { stopOrbit(); northing = true; } };
@@ -650,12 +660,32 @@
     downBack = null; setDownBtn(false);   // 真下ビューの「戻る先」は捨てる
     lastPlace = { lon, lat, name };   // 周回撮影の中心に使う
     flying = true;
+    turning = null;
     const done = () => setTimeout(() => { flying = false; if (follow) startFollow(); }, 0);
     // 目的地と、そこを眺める位置（少し南）の地面のうち高い方から 450m 上へ。山の中に入らないようにする
     const [a, b] = await Promise.all([elevation(lon, lat), elevation(lon, lat - 0.0045)]);
     const ground = a === null && b === null ? 0 : Math.max(a ?? -Infinity, b ?? -Infinity) + GEOID;
     setPin(lon, lat, name, a === null ? undefined : a + GEOID);
-    camera.flyTo({ destination: Cesium.Cartesian3.fromDegrees(lon, lat - 0.0045, ground + 450), orientation: { heading: 0, pitch: D(-30), roll: 0 }, duration: 3, complete: done, cancel: done });
+    const destination = Cesium.Cartesian3.fromDegrees(lon, lat - 0.0045, ground + 450);
+    // 500m以上離れているとき：①その場で目的地の方へ向く ②向きを保って飛ぶ ③着いたら北を向く。近いときは、従来どおり飛びながら北へ
+    const cp = camera.positionCartographic, east = (lon - R(cp.longitude)) * Math.cos(cp.latitude), north = lat - 0.0045 - R(cp.latitude);
+    if (Math.hypot(east, north) * 6378137 * Math.PI / 180 < 500) {
+      camera.flyTo({ destination, orientation: { heading: 0, pitch: D(-30), roll: 0 }, duration: 3, complete: done, cancel: done });
+      return;
+    }
+    const bearing = Math.atan2(east, north);
+    turning = {
+      to: bearing,
+      done: (stopped) => {
+        if (stopped) { done(); return; }
+        setTimeout(() => camera.flyTo({
+          destination, orientation: { heading: bearing, pitch: D(-30), roll: 0 }, duration: 3,
+          complete: () => { turning = { to: 0, done }; scene.requestRender(); },
+          cancel: done
+        }), 0);
+      }
+    };
+    scene.requestRender();
   }
 
   // ---- 真下ビュー：ピンの地面から150m上の真上へ飛んで真下を見る。もう一度押すと押す前の視点に戻る ----
