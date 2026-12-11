@@ -92,6 +92,10 @@
   .sheet h2 { font-size: 15px; font-weight: 600; margin: 0 0 10px; }
   .sheet p { margin: 6px 0; color: var(--muted); font-size: 13px; line-height: 1.6; }
   .sheet input[type=text], .sheet input[type=password] { width: 100%; box-sizing: border-box; height: 36px; padding: 0 10px; font: inherit; color: var(--fg); background: #1a232b; border: 1px solid var(--line); border-radius: 8px; }
+  .sheet h2.sub { margin-top: 16px; }
+  .flyrow { display: flex; align-items: center; gap: 12px; margin-top: 8px; }
+  .flyrow input { flex: 1; min-width: 0; accent-color: var(--accent); }
+  .flyrow b { min-width: 38px; text-align: right; font-weight: 500; color: var(--accent); font-variant-numeric: tabular-nums; }
   .row { display: flex; gap: 8px; margin-top: 10px; }
   .row button { height: 36px; padding: 0 12px; }
 
@@ -191,6 +195,9 @@
     <button id="keySave" type="button">保存して読み込む</button>
     <button id="keyClear" type="button">削除</button>
   </div>
+  <h2 class="sub">飛ぶ時間</h2>
+  <p>検索・現在地へ飛ぶときと、進む・戻るの秒数です（真下ビューは3秒）。この端末に保存されます。</p>
+  <label class="flyrow" for="flySec"><input id="flySec" type="range" min="2" max="10" step="1" value="5"><b id="flySecVal">5 秒</b></label>
   <p>地図データ：Google（Map Tiles API）。地名検索：© OpenStreetMap contributors（Nominatim、Photon）、Wikipedia 日本語版、国土地理院 地名検索API。住所表示：国土地理院 逆ジオコーダ。起伏モード：国土地理院（標高タイル・色別標高図・陰影起伏図）。地図モード：国土地理院（標高タイル・標準地図）。</p>
 </div>
 
@@ -351,8 +358,8 @@
         if (Math.abs(d) <= step) { heading = 0; northing = false; } else heading += Math.sign(d) * step;
       }
       if (turning) {
-        // 毎秒120度で、近い回り方で目標の向きへ。着いたら次の段階へ
-        const d = Cesium.Math.negativePiToPi(turning.to - heading), step = D(120) * dt;
+        // 毎秒90度で、近い回り方で目標の向きへ。着いたら次の段階へ
+        const d = Cesium.Math.negativePiToPi(turning.to - heading), step = D(TURN_DEG) * dt;
         if (Math.abs(d) <= step) { heading = turning.to; const t = turning; turning = null; t.done(false); } else heading += Math.sign(d) * step;
       }
       pitchDeg = Cesium.Math.clamp(pitchDeg + 45 * tiltKey * dt, -89, 0);
@@ -661,7 +668,12 @@
     scene.requestRender();
   }
   // ---- 進む・戻る（飛んだ場所の履歴。飛び出す前の視点・ピン・周回の中心を覚えておく） ----
-  const FLY_SEC = 5, TRAIL_MAX = 20;   // 場所へ飛ぶ秒数（真下ビューは3秒のまま）
+  // 場所へ飛ぶ秒数（2〜10秒。設定画面で変える。真下ビューは3秒のまま）。飛行前後の回転は毎秒90度（コンパスの北向きは120度のまま）
+  const FLY_KEY = "droneEarth.flySec", TRAIL_MAX = 20, TURN_DEG = 90;
+  let flySec = Cesium.Math.clamp(Math.round(+store.get(FLY_KEY, 5)) || 5, 2, 10);
+  $("flySec").value = flySec; $("flySecVal").textContent = flySec + " 秒";
+  $("flySec").addEventListener("input", (e) => { flySec = +e.target.value; $("flySecVal").textContent = flySec + " 秒"; store.set(FLY_KEY, flySec); });
+  $("flySec").addEventListener("change", (e) => e.target.blur());   // 操作後は、キーボードの矢印で飛行と競合しないよう外す
   const trail = [];
   let trailAt = -1;
   const backBtn = $("backBtn"), fwdBtn = $("fwdBtn");
@@ -693,7 +705,7 @@
     if (e.pin) setPin(e.pin.lon, e.pin.lat, e.pin.label, e.pin.h);
     lastPlace = e.place;
     toast(delta < 0 ? "ひとつ前の視点へ戻ります" : "ひとつ先の視点へ進みます", 1500);
-    flyView(e.view.destination, e.view.heading, e.view.pitch, FLY_SEC);
+    flyView(e.view.destination, e.view.heading, e.view.pitch, flySec);
   }
   backBtn.onclick = () => trailGo(-1);
   fwdBtn.onclick = () => trailGo(1);
@@ -716,7 +728,7 @@
     // 500m以上離れているとき：①その場で目的地の方へ向く ②向きを保って飛ぶ ③着いたら北を向く。近いときは、従来どおり飛びながら北へ
     const cp = camera.positionCartographic, east = (lon - R(cp.longitude)) * Math.cos(cp.latitude), north = lat - 0.0045 - R(cp.latitude);
     if (Math.hypot(east, north) * 6378137 * Math.PI / 180 < 500) {
-      camera.flyTo({ destination, orientation: { heading: 0, pitch: D(-30), roll: 0 }, duration: FLY_SEC, complete: done, cancel: done });
+      camera.flyTo({ destination, orientation: { heading: 0, pitch: D(-30), roll: 0 }, duration: flySec, complete: done, cancel: done });
       return;
     }
     const bearing = Math.atan2(east, north);
@@ -725,7 +737,7 @@
       done: (stopped) => {
         if (stopped) { done(); return; }
         setTimeout(() => camera.flyTo({
-          destination, orientation: { heading: bearing, pitch: D(-30), roll: 0 }, duration: FLY_SEC,
+          destination, orientation: { heading: bearing, pitch: D(-30), roll: 0 }, duration: flySec,
           complete: () => { turning = { to: 0, done }; scene.requestRender(); },
           cancel: done
         }), 0);
