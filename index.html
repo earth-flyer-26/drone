@@ -196,8 +196,8 @@
     <button id="keyClear" type="button">削除</button>
   </div>
   <h2 class="sub">飛ぶ時間</h2>
-  <p>検索・現在地へ飛ぶときと、進む・戻るの秒数です（真下ビューは3秒）。この端末に保存されます。</p>
-  <label class="flyrow" for="flySec"><input id="flySec" type="range" min="2" max="10" step="1" value="5"><b id="flySecVal">5 秒</b></label>
+  <p>検索・現在地へ飛ぶときと、進む・戻るの秒数です。近い場所（約5km未満）は最大10秒です。真下ビューは3秒です。この端末に保存されます。</p>
+  <label class="flyrow" for="flySec"><input id="flySec" type="range" min="2" max="30" step="1" value="5"><b id="flySecVal">5 秒</b></label>
   <p>地図データ：Google（Map Tiles API）。地名検索：© OpenStreetMap contributors（Nominatim、Photon）、Wikipedia 日本語版、国土地理院 地名検索API。住所表示：国土地理院 逆ジオコーダ。起伏モード：国土地理院（標高タイル・色別標高図・陰影起伏図）。地図モード：国土地理院（標高タイル・標準地図）。</p>
 </div>
 
@@ -670,7 +670,9 @@
   // ---- 進む・戻る（飛んだ場所の履歴。飛び出す前の視点・ピン・周回の中心を覚えておく） ----
   // 場所へ飛ぶ秒数（2〜10秒。設定画面で変える。真下ビューは3秒のまま）。飛行前後の回転は毎秒90度（コンパスの北向きは120度のまま）
   const FLY_KEY = "droneEarth.flySec", TRAIL_MAX = 20, TURN_DEG = 90;
-  let flySec = Cesium.Math.clamp(Math.round(+store.get(FLY_KEY, 5)) || 5, 2, 10);
+  let flySec = Cesium.Math.clamp(Math.round(+store.get(FLY_KEY, 5)) || 5, 2, 30);
+  // 近い場所（水平距離5km未満）は、設定が長くても最大10秒
+  const NEAR_M = 5000, NEAR_SEC = 10, flyDur = (meters) => meters < NEAR_M ? Math.min(flySec, NEAR_SEC) : flySec;
   $("flySec").value = flySec; $("flySecVal").textContent = flySec + " 秒";
   $("flySec").addEventListener("input", (e) => { flySec = +e.target.value; $("flySecVal").textContent = flySec + " 秒"; store.set(FLY_KEY, flySec); });
   $("flySec").addEventListener("change", (e) => e.target.blur());   // 操作後は、キーボードの矢印で飛行と競合しないよう外す
@@ -713,8 +715,9 @@
     const done = () => setTimeout(() => { flying = false; if (follow) startFollow(); }, 0);
     const cp = camera.positionCartographic, tp = Cesium.Cartographic.fromCartesian(destination);
     const east = (R(tp.longitude) - R(cp.longitude)) * Math.cos(cp.latitude), north = R(tp.latitude) - R(cp.latitude);
-    if (Math.hypot(east, north) * 6378137 * Math.PI / 180 < 500) {
-      camera.flyTo({ destination, orientation: { heading, pitch, roll: 0 }, duration: flySec, complete: done, cancel: done });
+    const dist = Math.hypot(east, north) * 6378137 * Math.PI / 180, sec = flyDur(dist);
+    if (dist < 500) {
+      camera.flyTo({ destination, orientation: { heading, pitch, roll: 0 }, duration: sec, complete: done, cancel: done });
       return;
     }
     const bearing = Math.atan2(east, north);
@@ -723,7 +726,7 @@
       done: (stopped) => {
         if (stopped) { done(); return; }
         setTimeout(() => camera.flyTo({
-          destination, orientation: { heading: bearing, pitch, roll: 0 }, duration: flySec,
+          destination, orientation: { heading: bearing, pitch, roll: 0 }, duration: sec,
           complete: () => { turning = { to: heading, done }; scene.requestRender(); },
           cancel: done
         }), 0);
@@ -752,8 +755,9 @@
     const destination = Cesium.Cartesian3.fromDegrees(lon, lat - 0.0045, ground + 450);
     // 500m以上離れているとき：①その場で目的地の方へ向く ②向きを保って飛ぶ ③着いたら北を向く。近いときは、従来どおり飛びながら北へ
     const cp = camera.positionCartographic, east = (lon - R(cp.longitude)) * Math.cos(cp.latitude), north = lat - 0.0045 - R(cp.latitude);
-    if (Math.hypot(east, north) * 6378137 * Math.PI / 180 < 500) {
-      camera.flyTo({ destination, orientation: { heading: 0, pitch: D(-30), roll: 0 }, duration: flySec, complete: done, cancel: done });
+    const dist = Math.hypot(east, north) * 6378137 * Math.PI / 180, sec = flyDur(dist);
+    if (dist < 500) {
+      camera.flyTo({ destination, orientation: { heading: 0, pitch: D(-30), roll: 0 }, duration: sec, complete: done, cancel: done });
       return;
     }
     const bearing = Math.atan2(east, north);
@@ -762,7 +766,7 @@
       done: (stopped) => {
         if (stopped) { done(); return; }
         setTimeout(() => camera.flyTo({
-          destination, orientation: { heading: bearing, pitch: D(-30), roll: 0 }, duration: flySec,
+          destination, orientation: { heading: bearing, pitch: D(-30), roll: 0 }, duration: sec,
           complete: () => { turning = { to: 0, done }; scene.requestRender(); },
           cancel: done
         }), 0);
