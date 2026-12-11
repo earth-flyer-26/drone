@@ -91,7 +91,7 @@
 
   #addr { left: 50%; transform: translateX(-50%); bottom: calc(176px + env(safe-area-inset-bottom, 0px)); padding: 4px 12px; font-size: 13px; white-space: nowrap; max-width: calc(100vw - 32px); box-sizing: border-box; overflow: hidden; text-overflow: ellipsis; pointer-events: none; }
   /* 横向きのスマホなど高さが低い画面では、右側の縦並びを詰めて右下の操作ボタンと重ならないようにする */
-  @media (max-height: 420px) { #side { gap: 6px; } #side .btn { height: 36px; } }
+  @media (max-height: 420px) { #side { gap: 6px; } #side .btn { height: 36px; } #tilt { bottom: calc(6px + env(safe-area-inset-bottom, 0px)); } }
   #toast { left: 50%; top: 50%; transform: translate(-50%, -50%); padding: 14px 18px; max-width: min(420px, calc(100vw - 48px)); font-size: 14px; line-height: 1.7; text-align: center; }
   #help { left: 12px; top: calc(64px + env(safe-area-inset-top, 0px)); padding: 8px 12px; font-size: 12px; color: var(--muted); line-height: 1.7; }
   @media (max-width: 700px), (pointer: coarse) { #help { display: none; } }
@@ -816,6 +816,9 @@
       { enableHighAccuracy: true, timeout: 15000, maximumAge: 60000 }
     );
   };
+
+  // スマホのとき、本体の自動回転がオフでも、アプリを使っている間は向きに従って回す（できない環境では何もしない）
+  if (matchMedia("(pointer: coarse)").matches) { try { screen.orientation.lock("any").catch(() => {}); } catch (e) {} }
 
   // ---- 全画面表示（対応していないブラウザ、ホーム画面から全画面で開いたときはボタンを隠す） ----
   const fsBtn = $("fsBtn"), root = document.documentElement;
