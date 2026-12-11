@@ -710,7 +710,7 @@
   backBtn.onclick = () => trailGo(-1);
   fwdBtn.onclick = () => trailGo(1);
 
-  async function flyToPlace(lon, lat, name) {
+  async function flyToPlace(lon, lat, name, clearBox) {
     // 飛んでいる間は対地高度維持を休み、着いたらその場の高さを保ち直す
     stopOrbit();
     const entry = trailDepart();   // 飛び出す前の視点を履歴へ（lastPlace を書き換える前に）
@@ -718,7 +718,8 @@
     lastPlace = { lon, lat, name };   // 周回撮影の中心に使う
     flying = true;
     turning = null;
-    const finish = () => { Object.assign(entry, snapView()); setTrailBtns(); setTimeout(() => { flying = false; if (follow) startFollow(); }, 0); };
+    const typed = $("q").value;   // 検索で飛んだときは、着いたら入力欄を空にする（飛行中に次の入力を始めていたら消さない）
+    const finish = () => { Object.assign(entry, snapView()); setTrailBtns(); if (clearBox && $("q").value === typed) $("q").value = ""; setTimeout(() => { flying = false; if (follow) startFollow(); }, 0); };
     const done = finish;
     // 目的地と、そこを眺める位置（少し南）の地面のうち高い方から 450m 上へ。山の中に入らないようにする
     const [a, b] = await Promise.all([elevation(lon, lat), elevation(lon, lat - 0.0045)]);
@@ -846,7 +847,7 @@
 
   const resultsEl = $("results"), goBtn = $("searchForm").querySelector("button");
   function closeResults() { resultsEl.hidden = true; resultsEl.textContent = ""; }
-  function go(p) { closeResults(); flyToPlace(p.lon, p.lat, p.name); toast(p.name + (p.area ? "（" + p.area + "）" : "") + " へ向かいます", 2500); $("q").blur(); }
+  function go(p) { closeResults(); flyToPlace(p.lon, p.lat, p.name, true); toast(p.name + (p.area ? "（" + p.area + "）" : "") + " へ向かいます", 2500); $("q").blur(); }
   $("searchForm").addEventListener("submit", async (e) => {
     e.preventDefault();
     const q = $("q").value.trim();
