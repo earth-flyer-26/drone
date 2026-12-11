@@ -70,16 +70,16 @@
   #side svg { display: block; margin: auto; }
   #side .btn.on { border-color: var(--accent); background: var(--accent); color: var(--panel-solid); }
 
-  #stick { left: 24px; bottom: calc(28px + env(safe-area-inset-bottom, 0px)); width: 130px; height: 130px; border-radius: 50%; touch-action: none; }
+  #stick { left: 24px; bottom: calc(44px + env(safe-area-inset-bottom, 0px)); width: 130px; height: 130px; border-radius: 50%; touch-action: none; }
   #knob { position: absolute; left: 50%; top: 50%; width: 54px; height: 54px; margin: -27px 0 0 -27px; border-radius: 50%; background: rgba(95, 208, 230, 0.35); border: 1px solid var(--accent); }
   .tick { position: absolute; color: var(--muted); font-size: 12px; }
   .label { position: absolute; font-size: 12px; color: var(--muted); white-space: nowrap; text-shadow: 0 1px 2px #000; }
 
-  #pad { right: 24px; bottom: calc(28px + env(safe-area-inset-bottom, 0px)); display: grid; grid-template-columns: repeat(3, 54px); grid-template-rows: repeat(2, 54px); gap: 6px; }
+  #pad { right: 24px; bottom: calc(44px + env(safe-area-inset-bottom, 0px)); display: grid; grid-template-columns: repeat(3, 54px); grid-template-rows: repeat(2, 54px); gap: 6px; }
   #pad button { font-size: 20px; touch-action: none; user-select: none; -webkit-user-select: none; }
   #pad button.on { border-color: var(--accent); background: rgba(95, 208, 230, 0.25); }
 
-  #tilt { left: 50%; transform: translateX(-50%); bottom: calc(28px + env(safe-area-inset-bottom, 0px)); padding: 8px 14px; display: flex; align-items: center; gap: 10px; font-size: 12px; color: var(--muted); }
+  #tilt { left: 50%; transform: translateX(-50%); bottom: calc(44px + env(safe-area-inset-bottom, 0px)); padding: 8px 14px; white-space: nowrap; display: flex; align-items: center; gap: 10px; font-size: 12px; color: var(--muted); }
   #tilt input { width: 140px; accent-color: var(--accent); }
 
   .sheet { top: calc(12px + env(safe-area-inset-top, 0px)); right: 64px; width: min(340px, calc(100vw - 76px)); box-sizing: border-box; padding: 14px; background: var(--panel-solid); font-size: 14px; }
@@ -89,7 +89,7 @@
   .row { display: flex; gap: 8px; margin-top: 10px; }
   .row button { height: 36px; padding: 0 12px; }
 
-  #addr { left: 50%; transform: translateX(-50%); bottom: calc(160px + env(safe-area-inset-bottom, 0px)); padding: 4px 12px; font-size: 13px; white-space: nowrap; max-width: calc(100vw - 32px); box-sizing: border-box; overflow: hidden; text-overflow: ellipsis; pointer-events: none; }
+  #addr { left: 50%; transform: translateX(-50%); bottom: calc(176px + env(safe-area-inset-bottom, 0px)); padding: 4px 12px; font-size: 13px; white-space: nowrap; max-width: calc(100vw - 32px); box-sizing: border-box; overflow: hidden; text-overflow: ellipsis; pointer-events: none; }
   /* 横向きのスマホなど高さが低い画面では、右側の縦並びを詰めて右下の操作ボタンと重ならないようにする */
   @media (max-height: 420px) { #side { gap: 6px; } #side .btn { height: 36px; } }
   #toast { left: 50%; top: 50%; transform: translate(-50%, -50%); padding: 14px 18px; max-width: min(420px, calc(100vw - 48px)); font-size: 14px; line-height: 1.7; text-align: center; }
@@ -97,10 +97,10 @@
   @media (max-width: 700px), (pointer: coarse) { #help { display: none; } }
   @media (max-width: 700px) { .sheet { top: calc(150px + env(safe-area-inset-top, 0px)); } }
   @media (max-width: 520px) {
-    #addr { bottom: calc(245px + env(safe-area-inset-bottom, 0px)); }
+    #addr { bottom: calc(261px + env(safe-area-inset-bottom, 0px)); }
     #stick { width: 112px; height: 112px; left: 16px; }
     #pad { right: 16px; grid-template-columns: repeat(3, 46px); grid-template-rows: repeat(2, 46px); }
-    #tilt { bottom: calc(150px + env(safe-area-inset-bottom, 0px)); }
+    #tilt { bottom: calc(182px + env(safe-area-inset-bottom, 0px)); }
     #tilt input { width: 110px; }
     #gauges { min-width: 0; font-size: 12px; }
   }
@@ -133,7 +133,6 @@
     </button>
     <div id="gauges" class="panel" aria-live="off">
       高度 <b id="gAlt">---</b> m<br>
-      方位 <b id="gHead">---</b><br>
       傾き <b id="gPitch">---</b>°
       <span id="gAglRow"><br>対地 <b id="gAgl">---</b> m</span>
     </div>
@@ -601,12 +600,9 @@
   })();
 
   // 計器
-  const dirs = ["北", "北東", "東", "南東", "南", "南西", "西", "北西"];
   setInterval(() => {
     const c = camera.positionCartographic;
-    const h = (R(camera.heading) + 360) % 360;
     $("gAlt").textContent = Math.round(c.height).toLocaleString();
-    $("gHead").textContent = dirs[Math.round(h / 45) % 8] + " " + Math.round(h) + "°";
     $("gPitch").textContent = Math.round(R(camera.pitch));
     if (!follow) measureGround();   // 高さ維持中は0.1秒おきに測っているので、オフのときだけここで測る
     $("gAgl").textContent = groundH === undefined ? "---" : Math.round(c.height - groundH).toLocaleString();
@@ -665,7 +661,7 @@
   function flyView(destination, heading, pitch) {
     flying = true;
     const done = () => setTimeout(() => { flying = false; if (follow) startFollow(); }, 0);
-    camera.flyTo({ destination, orientation: { heading, pitch, roll: 0 }, duration: 2, complete: done, cancel: done });
+    camera.flyTo({ destination, orientation: { heading, pitch, roll: 0 }, duration: 3, complete: done, cancel: done });
   }
   downBtn.onclick = async () => {
     if (flying) return;
