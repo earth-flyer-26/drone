@@ -61,6 +61,10 @@
   /* 設定と出典（ⓘ）：操縦中に触れない上部に、小さく控えめに置く */
   #setBtn { width: 32px; height: 32px; padding: 0; margin-top: 4px; border-radius: 50%; color: var(--muted); }
   #setBtn svg { display: block; margin: auto; }
+  /* 進む・戻る：ⓘと同じ小さな丸。使えないときは薄くする */
+  .trail { width: 32px; height: 32px; padding: 0; margin-top: 4px; border-radius: 50%; color: var(--muted); }
+  .trail svg { display: block; margin: auto; }
+  .trail:disabled { opacity: 0.35; }
   #compass { width: 52px; height: 52px; padding: 0; border-radius: 50%; display: grid; place-items: center; }
   #gauges { padding: 8px 12px; font-family: var(--mono); font-size: 13px; line-height: 1.6; min-width: 150px; font-variant-numeric: tabular-nums; }
   #gauges b { color: var(--accent); font-weight: 500; }
@@ -123,6 +127,8 @@
   <button id="orbitBtn" class="btn" type="button" aria-label="周回撮影" aria-pressed="false" title="周回撮影（見ている場所の周りを回る）"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4A8 8 0 1 0 19.4 9"/><path d="M15.6 8.4l3.8.6.9-3.7"/><circle cx="12" cy="12" r="2.2" fill="currentColor"/></svg></button>
   <button id="downBtn" class="btn" type="button" aria-label="真下ビュー" aria-pressed="false" title="真下ビュー（ピンの真上から見下ろす）"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 9V5h4M16 5h4v4M20 15v4h-4M8 19H4v-4"/><circle cx="12" cy="12" r="2.4" fill="currentColor"/></svg></button>
   <button id="setBtn" class="btn" type="button" aria-label="設定と出典" title="設定と出典"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M12 11v6"/><circle cx="12" cy="7.5" r="0.6" fill="currentColor"/></svg></button>
+  <button id="backBtn" class="btn trail" type="button" aria-label="ひとつ前の視点へ戻る" title="ひとつ前の視点へ戻る（飛ぶ前の位置・向き）" disabled><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg></button>
+  <button id="fwdBtn" class="btn trail" type="button" aria-label="ひとつ先の視点へ進む" title="ひとつ先の視点へ進む" disabled><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 5l7 7-7 7"/></svg></button>
   <div id="instr">
     <button id="compass" type="button" aria-label="北を向く" title="北を向く">
       <svg width="40" height="40" viewBox="-20 -20 40 40" aria-hidden="true">
@@ -642,7 +648,7 @@
       try { h = await Promise.race([scene.sampleHeightMostDetailed([Cesium.Cartographic.fromDegrees(lon, lat)]).then((r) => r[0].height), new Promise((_, no) => setTimeout(no, 3000))]); } catch (e) { h = undefined; }
     }
     if (seq !== pinSeq) return;   // 後から立てたピンを優先
-    pinAt = { lon, lat, h };
+    pinAt = { lon, lat, h, label };
     const position = Cesium.Cartesian3.fromDegrees(lon, lat, h ?? 0);
     if (!pin) {
       pin = viewer.entities.add({
@@ -654,14 +660,54 @@
     pin.label.text = label;
     scene.requestRender();
   }
+  // ---- 進む・戻る（飛んだ場所の履歴。飛び出す前の視点・ピン・周回の中心を覚えておく） ----
+  const FLY_SEC = 5, TRAIL_MAX = 20;   // 場所へ飛ぶ秒数（真下ビューは3秒のまま）
+  const trail = [];
+  let trailAt = -1;
+  const backBtn = $("backBtn"), fwdBtn = $("fwdBtn");
+  function setTrailBtns() { backBtn.disabled = trailAt <= 0; fwdBtn.disabled = trailAt >= trail.length - 1; }
+  const snapView = () => ({
+    view: { destination: Cesium.Cartesian3.clone(camera.positionWC), heading: camera.heading, pitch: camera.pitch },
+    pin: pinAt ? { ...pinAt } : null, place: lastPlace ? { ...lastPlace } : null
+  });
+  // 飛び出すとき：今の視点を、今いる項目に上書きし、行き先の項目を足す。戻った先からさらに飛ぶと、「進む」の先は捨てる
+  function trailDepart() {
+    const dep = snapView();
+    if (trailAt < 0) { trail.push(dep); trailAt = 0; }
+    else { trail.length = trailAt + 1; trail[trailAt] = dep; }
+    const entry = {};
+    trail.push(entry); trailAt++;
+    if (trail.length > TRAIL_MAX) { trail.shift(); trailAt--; }
+    setTrailBtns();
+    return entry;
+  }
+  function trailGo(delta) {
+    if (flying) return;
+    const to = trailAt + delta;
+    if (to < 0 || to >= trail.length || !trail[to].view) return;
+    stopOrbit();
+    downBack = null; setDownBtn(false);
+    trail[trailAt] = snapView();   // 今の視点を覚えておく（逆向きに戻れるように）
+    trailAt = to; setTrailBtns();
+    const e = trail[to];
+    if (e.pin) setPin(e.pin.lon, e.pin.lat, e.pin.label, e.pin.h);
+    lastPlace = e.place;
+    toast(delta < 0 ? "ひとつ前の視点へ戻ります" : "ひとつ先の視点へ進みます", 1500);
+    flyView(e.view.destination, e.view.heading, e.view.pitch, FLY_SEC);
+  }
+  backBtn.onclick = () => trailGo(-1);
+  fwdBtn.onclick = () => trailGo(1);
+
   async function flyToPlace(lon, lat, name) {
     // 飛んでいる間は対地高度維持を休み、着いたらその場の高さを保ち直す
     stopOrbit();
+    const entry = trailDepart();   // 飛び出す前の視点を履歴へ（lastPlace を書き換える前に）
     downBack = null; setDownBtn(false);   // 真下ビューの「戻る先」は捨てる
     lastPlace = { lon, lat, name };   // 周回撮影の中心に使う
     flying = true;
     turning = null;
-    const done = () => setTimeout(() => { flying = false; if (follow) startFollow(); }, 0);
+    const finish = () => { Object.assign(entry, snapView()); setTrailBtns(); setTimeout(() => { flying = false; if (follow) startFollow(); }, 0); };
+    const done = finish;
     // 目的地と、そこを眺める位置（少し南）の地面のうち高い方から 450m 上へ。山の中に入らないようにする
     const [a, b] = await Promise.all([elevation(lon, lat), elevation(lon, lat - 0.0045)]);
     const ground = a === null && b === null ? 0 : Math.max(a ?? -Infinity, b ?? -Infinity) + GEOID;
@@ -670,7 +716,7 @@
     // 500m以上離れているとき：①その場で目的地の方へ向く ②向きを保って飛ぶ ③着いたら北を向く。近いときは、従来どおり飛びながら北へ
     const cp = camera.positionCartographic, east = (lon - R(cp.longitude)) * Math.cos(cp.latitude), north = lat - 0.0045 - R(cp.latitude);
     if (Math.hypot(east, north) * 6378137 * Math.PI / 180 < 500) {
-      camera.flyTo({ destination, orientation: { heading: 0, pitch: D(-30), roll: 0 }, duration: 3, complete: done, cancel: done });
+      camera.flyTo({ destination, orientation: { heading: 0, pitch: D(-30), roll: 0 }, duration: FLY_SEC, complete: done, cancel: done });
       return;
     }
     const bearing = Math.atan2(east, north);
@@ -679,7 +725,7 @@
       done: (stopped) => {
         if (stopped) { done(); return; }
         setTimeout(() => camera.flyTo({
-          destination, orientation: { heading: bearing, pitch: D(-30), roll: 0 }, duration: 3,
+          destination, orientation: { heading: bearing, pitch: D(-30), roll: 0 }, duration: FLY_SEC,
           complete: () => { turning = { to: 0, done }; scene.requestRender(); },
           cancel: done
         }), 0);
@@ -692,10 +738,10 @@
   const NADIR_AGL = 150, downBtn = $("downBtn");
   let downBack = null;   // 戻る先（押す前のカメラ）
   function setDownBtn(on) { downBtn.classList.toggle("on", on); downBtn.setAttribute("aria-pressed", on); }
-  function flyView(destination, heading, pitch) {
+  function flyView(destination, heading, pitch, sec = 3) {
     flying = true;
     const done = () => setTimeout(() => { flying = false; if (follow) startFollow(); }, 0);
-    camera.flyTo({ destination, orientation: { heading, pitch, roll: 0 }, duration: 3, complete: done, cancel: done });
+    camera.flyTo({ destination, orientation: { heading, pitch, roll: 0 }, duration: sec, complete: done, cancel: done });
   }
   downBtn.onclick = async () => {
     if (flying) return;
