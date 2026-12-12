@@ -1,0 +1,980 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<title>ドローン・アース</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%2310161c'/%3E%3Cg stroke='%235fd0e6' stroke-width='5' fill='none'%3E%3Cpath d='M20 20L44 44M44 20L20 44'/%3E%3Ccircle cx='17' cy='17' r='9'/%3E%3Ccircle cx='47' cy='17' r='9'/%3E%3Ccircle cx='17' cy='47' r='9'/%3E%3Ccircle cx='47' cy='47' r='9'/%3E%3C/g%3E%3Crect x='25' y='25' width='14' height='14' rx='4' fill='%235fd0e6'/%3E%3C/svg%3E">
+<link rel="manifest" href="manifest.json">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/cesium@1.122.0/Build/Cesium/Widgets/widgets.css">
+<script src="https://cdn.jsdelivr.net/npm/cesium@1.122.0/Build/Cesium/Cesium.js"></script>
+<style>
+  /* 全画面の3D地図の上に、計器風の操作盤を重ねる */
+  :root {
+    --panel: rgba(16, 22, 28, 0.78);
+    --panel-solid: #10161c;
+    --line: rgba(160, 200, 220, 0.28);
+    --fg: #e6eef2;
+    --muted: #9fb2bc;
+    --accent: #5fd0e6;
+    --warn: #f2b84b;
+    --font: "Hiragino Sans", "Yu Gothic UI", "Meiryo", system-ui, sans-serif;
+    --mono: "SFMono-Regular", Consolas, "Courier New", monospace;
+    color-scheme: dark;
+  }
+  html, body { height: 100%; margin: 0; overflow: hidden; background: #000; color: var(--fg); font-family: var(--font); }
+  /* 長押しで文字が選択され、スマホの選択メニューが出るのを防ぐ（入力欄は除く） */
+  body { user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+  input { user-select: text; -webkit-user-select: text; }
+  img { -webkit-user-drag: none; }
+  #map { position: absolute; inset: 0; }
+  .cesium-viewer-bottom { bottom: 4px; }
+  .hud { position: absolute; z-index: 5; }
+  .panel { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; backdrop-filter: blur(6px); }
+  button { font: inherit; color: var(--fg); background: var(--panel); border: 1px solid var(--line); border-radius: 10px; cursor: pointer; }
+  /* マウスを乗せたときだけ枠を水色に。スマホでは押したあとも「乗ったまま」と扱われ、水色が残るため除く */
+  @media (hover: hover) { button:hover { border-color: var(--accent); } }
+  button:focus-visible, input:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+  #top { top: calc(12px + env(safe-area-inset-top, 0px)); left: 12px; right: 64px; display: flex; gap: 8px; align-items: flex-start; flex-wrap: wrap; pointer-events: none; }
+  #top > * { pointer-events: auto; }
+  #searchForm { display: flex; flex: 1 1 180px; max-width: 240px; }
+  #searchForm input { flex: 1; min-width: 0; height: 38px; padding: 0 12px; font: inherit; color: var(--fg); background: var(--panel); border: 1px solid var(--line); border-radius: 10px 0 0 10px; }
+  #searchForm button { height: 40px; border-radius: 0 10px 10px 0; padding: 0 14px; }
+  #searchForm { position: relative; }
+  #top { z-index: 6; }
+  #results { position: absolute; z-index: 2; top: 46px; left: 0; width: min(320px, calc(100vw - 88px)); max-height: min(60vh, 420px); overflow-y: auto; background: var(--panel-solid); padding: 4px; box-sizing: border-box; }
+  #results > button { display: block; width: 100%; height: auto; text-align: left; padding: 8px 10px; border: 0; border-radius: 8px; background: none; }
+  #results > button + button { border-top: 1px solid var(--line); border-radius: 0; }
+  #results > button:hover { background: rgba(95, 208, 230, 0.15); }
+  #results b { display: block; font-weight: 600; font-size: 14px; }
+  #results small { display: block; color: var(--muted); font-size: 12px; margin-top: 2px; }
+  #results .foot { display: flex; align-items: center; gap: 8px; padding: 6px 4px 2px 10px; font-size: 11px; color: var(--muted); border-top: 1px solid var(--line); }
+  #results .foot span { flex: 1; }
+  #results .foot button { width: 36px; height: 32px; padding: 0; border-radius: 8px; font-size: 16px; }
+  .btn { height: 40px; padding: 0 12px; white-space: nowrap; }
+  #instr { margin-left: auto; display: flex; gap: 8px; align-items: flex-start; }
+  #reliefBtn, #mapBtn, #orbitBtn, #downBtn { width: 44px; padding: 0; }
+  #reliefBtn svg, #mapBtn svg, #orbitBtn svg, #downBtn svg { display: block; margin: auto; }
+  /* オンのボタンは色を反転させ、起伏モードの明るい地形の上でも目立たせる */
+  #reliefBtn.on, #mapBtn.on, #orbitBtn.on, #downBtn.on { border-color: var(--accent); background: var(--accent); color: var(--panel-solid); }
+  /* 設定と出典（ⓘ）：操縦中に触れない上部に、小さく控えめに置く */
+  #setBtn { width: 32px; height: 32px; padding: 0; margin-top: 4px; border-radius: 50%; color: var(--muted); }
+  #setBtn svg { display: block; margin: auto; }
+  /* 進む・戻る：ⓘと同じ小さな丸。使えないときは薄くする */
+  .trail { width: 32px; height: 32px; padding: 0; margin-top: 4px; border-radius: 50%; color: var(--muted); }
+  .trail svg { display: block; margin: auto; }
+  .trail:disabled { opacity: 0.35; }
+  #compass { width: 52px; height: 52px; padding: 0; border-radius: 50%; display: grid; place-items: center; }
+  #gauges { padding: 8px 12px; font-family: var(--mono); font-size: 13px; line-height: 1.6; min-width: 150px; font-variant-numeric: tabular-nums; }
+  #gauges b { color: var(--accent); font-weight: 500; }
+  #speedBtn { font-family: var(--mono); letter-spacing: 2px; }
+  #side { top: calc(12px + env(safe-area-inset-top, 0px)); right: 12px; display: flex; flex-direction: column; gap: 8px; }
+  #side .btn { width: 44px; padding: 0; }
+  #side svg { display: block; margin: auto; }
+  #side .btn.on { border-color: var(--accent); background: var(--accent); color: var(--panel-solid); }
+
+  #stick { left: 24px; bottom: calc(44px + env(safe-area-inset-bottom, 0px)); width: 130px; height: 130px; border-radius: 50%; touch-action: none; }
+  #knob { position: absolute; left: 50%; top: 50%; width: 54px; height: 54px; margin: -27px 0 0 -27px; border-radius: 50%; background: rgba(95, 208, 230, 0.35); border: 1px solid var(--accent); }
+  .tick { position: absolute; color: var(--muted); font-size: 12px; }
+  .label { position: absolute; font-size: 12px; color: var(--muted); white-space: nowrap; text-shadow: 0 1px 2px #000; }
+
+  #pad { right: 24px; bottom: calc(44px + env(safe-area-inset-bottom, 0px)); display: grid; grid-template-columns: repeat(3, 54px); grid-template-rows: repeat(2, 54px); gap: 6px; }
+  #pad button { font-size: 20px; touch-action: none; user-select: none; -webkit-user-select: none; }
+  #pad button.on { border-color: var(--accent); background: rgba(95, 208, 230, 0.25); }
+
+  #tilt { left: 50%; transform: translateX(-50%); bottom: calc(44px + env(safe-area-inset-bottom, 0px)); padding: 8px 14px; white-space: nowrap; display: flex; align-items: center; gap: 10px; font-size: 12px; color: var(--muted); }
+  #tilt input { width: 140px; accent-color: var(--accent); }
+  /* スマホの横向きは、Google の出典を「Data attribution」にまとめるので、スライダーを下端に置く */
+  @media (pointer: coarse) and (max-height: 500px) and (min-width: 521px) { #tilt { bottom: calc(6px + env(safe-area-inset-bottom, 0px)); } }
+
+  .sheet { top: calc(12px + env(safe-area-inset-top, 0px)); right: 64px; width: min(340px, calc(100vw - 76px)); box-sizing: border-box; padding: 14px; background: var(--panel-solid); font-size: 14px; }
+  .sheet h2 { font-size: 15px; font-weight: 600; margin: 0 0 10px; }
+  .sheet p { margin: 6px 0; color: var(--muted); font-size: 13px; line-height: 1.6; }
+  .sheet input[type=text], .sheet input[type=password] { width: 100%; box-sizing: border-box; height: 36px; padding: 0 10px; font: inherit; color: var(--fg); background: #1a232b; border: 1px solid var(--line); border-radius: 8px; }
+  .sheet h2.sub { margin-top: 16px; }
+  .flyrow { display: flex; align-items: center; gap: 12px; margin-top: 8px; }
+  .flyrow input { flex: 1; min-width: 0; accent-color: var(--accent); }
+  .flyrow b { min-width: 38px; text-align: right; font-weight: 500; color: var(--accent); font-variant-numeric: tabular-nums; }
+  .row { display: flex; gap: 8px; margin-top: 10px; }
+  .row button { height: 36px; padding: 0 12px; }
+
+  #addr { left: 50%; transform: translateX(-50%); bottom: calc(176px + env(safe-area-inset-bottom, 0px)); padding: 4px 12px; font-size: 13px; white-space: nowrap; max-width: calc(100vw - 32px); box-sizing: border-box; overflow: hidden; text-overflow: ellipsis; pointer-events: none; }
+  /* 横向きのスマホなど高さが低い画面では、右側の縦並びを詰めて右下の操作ボタンと重ならないようにする */
+  @media (max-height: 420px) { #side { gap: 6px; } #side .btn { height: 36px; } }
+  #toast { left: 50%; top: 50%; transform: translate(-50%, -50%); padding: 14px 18px; max-width: min(420px, calc(100vw - 48px)); font-size: 14px; line-height: 1.7; text-align: center; }
+  #help { left: 12px; top: calc(64px + env(safe-area-inset-top, 0px)); padding: 8px 12px; font-size: 12px; color: var(--muted); line-height: 1.7; }
+  @media (max-width: 700px), (pointer: coarse) { #help { display: none; } }
+  @media (max-width: 700px) { .sheet { top: calc(150px + env(safe-area-inset-top, 0px)); } }
+  @media (max-width: 520px) {
+    #addr { bottom: calc(261px + env(safe-area-inset-bottom, 0px)); }
+    #stick { width: 112px; height: 112px; left: 16px; }
+    #pad { right: 16px; grid-template-columns: repeat(3, 46px); grid-template-rows: repeat(2, 46px); }
+    #tilt { bottom: calc(182px + env(safe-area-inset-bottom, 0px)); }
+    #tilt input { width: 110px; }
+    #gauges { min-width: 0; font-size: 12px; }
+  }
+</style>
+</head>
+<body>
+<div id="map"></div>
+
+<div id="top" class="hud">
+  <form id="searchForm" role="search">
+    <input id="q" type="text" placeholder="東京タワー、富士山 など" aria-label="場所の名前">
+    <button type="submit">Go</button>
+    <div id="results" class="panel" hidden></div>
+  </form>
+  <button id="speedBtn" class="btn" type="button" title="速度を切り替え（Shift キーでも可）">●●○</button>
+  <button id="reliefBtn" class="btn" type="button" aria-label="起伏モード" aria-pressed="false" title="起伏モード（土地の起伏を表示）"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M3 17c3-1 4-5 9-5s6 4 9 5"/><path d="M6 13c2-1 3-4 6-4s4 3 6 4"/><path d="M9.5 9c1-1 1.5-2.5 2.5-2.5s1.5 1.5 2.5 2.5"/><path d="M2 21h20"/></svg></button>
+  <button id="mapBtn" class="btn" type="button" aria-label="地図モード" aria-pressed="false" title="地図モード（国土地理院の地図を表示）"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true"><path d="M3 6l6-2.5 6 2.5 6-2.5v14.5l-6 2.5-6-2.5-6 2.5z"/><path d="M9 3.5v14.5M15 6v14.5"/></svg></button>
+  <button id="orbitBtn" class="btn" type="button" aria-label="周回撮影" aria-pressed="false" title="周回撮影（見ている場所の周りを回る）"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4A8 8 0 1 0 19.4 9"/><path d="M15.6 8.4l3.8.6.9-3.7"/><circle cx="12" cy="12" r="2.2" fill="currentColor"/></svg></button>
+  <button id="downBtn" class="btn" type="button" aria-label="真下ビュー" aria-pressed="false" title="真下ビュー（ピンの真上から見下ろす）"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 9V5h4M16 5h4v4M20 15v4h-4M8 19H4v-4"/><circle cx="12" cy="12" r="2.4" fill="currentColor"/></svg></button>
+  <button id="setBtn" class="btn" type="button" aria-label="設定と出典" title="設定と出典"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M12 11v6"/><circle cx="12" cy="7.5" r="0.6" fill="currentColor"/></svg></button>
+  <button id="backBtn" class="btn trail" type="button" aria-label="ひとつ前の視点へ戻る" title="ひとつ前の視点へ戻る（飛ぶ前の位置・向き）" disabled><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg></button>
+  <button id="fwdBtn" class="btn trail" type="button" aria-label="ひとつ先の視点へ進む" title="ひとつ先の視点へ進む" disabled><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 5l7 7-7 7"/></svg></button>
+  <div id="instr">
+    <button id="compass" type="button" aria-label="北を向く" title="北を向く">
+      <svg width="40" height="40" viewBox="-20 -20 40 40" aria-hidden="true">
+        <circle r="18" fill="none" stroke="currentColor" stroke-opacity="0.35" stroke-width="1.5"/>
+        <g font-size="7" font-weight="700" text-anchor="middle" dominant-baseline="central" fill="currentColor" fill-opacity="0.75">
+          <text y="-13" fill="#f2665b" fill-opacity="1">N</text><text x="13.5">E</text><text y="13.5">S</text><text x="-13.5">W</text>
+        </g>
+        <path id="needle" d="M0 -9.5L4.5 -1.5H1.6V6H-1.6V-1.5H-4.5Z" style="fill: var(--accent)"/>
+      </svg>
+    </button>
+    <div id="gauges" class="panel" aria-live="off">
+      高度 <b id="gAlt">---</b> m<br>
+      傾き <b id="gPitch">---</b>°
+      <span id="gAglRow"><br>対地 <b id="gAgl">---</b> m</span>
+    </div>
+  </div>
+</div>
+
+<div id="side" class="hud">
+  <button id="fsBtn" class="btn" type="button" aria-label="全画面表示" title="全画面表示"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5"/></svg></button>
+  <button id="locBtn" class="btn" type="button" aria-label="現在地へ移動" title="現在地へ移動"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="7"/><circle cx="12" cy="12" r="2" fill="currentColor"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3"/></svg></button>
+  <button id="aglBtn" class="btn" type="button" aria-label="地面からの高さを保つ" aria-pressed="false" title="地面からの高さを保つ"><svg width="22" height="20" viewBox="0 0 24 22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 20l6-8 4 4 4-6 6 10"/><path d="M2 12l6-8 4 4 4-6 6 10" stroke-dasharray="2.5 3"/></svg></button>
+  <button id="addrBtn" class="btn" type="button" aria-label="真下の住所を調べる" title="真下の住所を調べる"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true"><path d="M12 22s7-7.2 7-12.5a7 7 0 0 0-14 0C5 14.8 12 22 12 22z"/><circle cx="12" cy="9.5" r="2.6"/></svg></button>
+</div>
+
+<div id="help" class="hud panel">
+  W A S D：移動　← →：向き　↑ ↓：上昇・下降<br>
+  Z X：カメラの傾き　Shift：速度切替
+</div>
+
+<div id="stick" class="hud panel" aria-label="移動スティック">
+  <span class="tick" style="top:4px;left:50%;transform:translateX(-50%)">▲</span>
+  <span class="tick" style="bottom:4px;left:50%;transform:translateX(-50%)">▼</span>
+  <span class="tick" style="left:6px;top:50%;transform:translateY(-50%)">◀</span>
+  <span class="tick" style="right:6px;top:50%;transform:translateY(-50%)">▶</span>
+  <div id="knob"></div>
+  <span class="label" style="top:-20px;left:50%;transform:translateX(-50%)">移動</span>
+</div>
+
+<div id="tilt" class="hud panel">
+  <label for="pitch">見下ろす</label>
+  <input id="pitch" type="range" min="-90" max="0" step="1" value="-30">
+  <span>水平</span>
+</div>
+
+<div id="pad" class="hud">
+  <span></span>
+  <button type="button" data-act="up" aria-label="上昇">▲</button>
+  <span></span>
+  <button type="button" data-act="left" aria-label="左を向く">↺</button>
+  <button type="button" data-act="down" aria-label="下降">▼</button>
+  <button type="button" data-act="right" aria-label="右を向く">↻</button>
+</div>
+
+<div id="setSheet" class="hud panel sheet" hidden>
+  <h2>API キー</h2>
+  <p>Google Cloud で作った API キーを貼り付けてください。キーはこの端末のブラウザの中にだけ保存されます。</p>
+  <input id="keyInput" type="password" autocomplete="off" placeholder="AIza..." aria-label="API キー">
+  <div class="row">
+    <button id="keySave" type="button">保存して読み込む</button>
+    <button id="keyClear" type="button">削除</button>
+  </div>
+  <h2 class="sub">飛ぶ時間</h2>
+  <p>検索・現在地へ飛ぶときと、進む・戻るの秒数です。近い場所（約5km未満）は最大10秒です。真下ビューは3秒です。この端末に保存されます。</p>
+  <label class="flyrow" for="flySec"><input id="flySec" type="range" min="2" max="30" step="1" value="5"><b id="flySecVal">5 秒</b></label>
+  <p>地図データ：Google（Map Tiles API）。地名検索：© OpenStreetMap contributors（Nominatim、Photon）、Wikipedia 日本語版、国土地理院 地名検索API。住所表示：国土地理院 逆ジオコーダ。起伏モード：国土地理院（標高タイル・色別標高図・陰影起伏図）。地図モード：国土地理院（標高タイル・標準地図）。</p>
+</div>
+
+<div id="addr" class="hud panel" aria-live="polite" hidden></div>
+<div id="toast" class="hud panel" hidden></div>
+
+<script>
+(() => {
+  const $ = (id) => document.getElementById(id);
+  const store = {
+    get(k, d) { try { const v = localStorage.getItem(k); return v === null ? d : JSON.parse(v); } catch (e) { return d; } },
+    set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} },
+    del(k) { try { localStorage.removeItem(k); } catch (e) {} }
+  };
+  const KEY = "droneEarth.apiKey";
+
+  let toastTimer;
+  function toast(msg, ms) {
+    const t = $("toast"); t.textContent = msg; t.hidden = false;
+    clearTimeout(toastTimer);
+    if (ms) toastTimer = setTimeout(() => { t.hidden = true; }, ms);
+  }
+  // 注意書きは指で触るとすぐ消える
+  $("toast").addEventListener("pointerdown", () => { $("toast").hidden = true; clearTimeout(toastTimer); });
+
+  if (typeof Cesium === "undefined") { toast("地図の部品（CesiumJS）を読み込めませんでした。インターネット接続を確認してください。"); return; }
+
+  const viewer = new Cesium.Viewer("map", {
+    baseLayer: false, baseLayerPicker: false, geocoder: false, homeButton: false,
+    sceneModePicker: false, navigationHelpButton: false, animation: false, timeline: false,
+    fullscreenButton: false, infoBox: false, selectionIndicator: false, globe: false
+  });
+  const scene = viewer.scene, camera = viewer.camera;
+  scene.skyAtmosphere.show = true;
+  scene.screenSpaceCameraController.enableCollisionDetection = false;
+  // 景色が変わらない間は描き直さない（スマホの発熱・電池の消耗を抑える）。描き直しが要るときは下の見張り役が頼む
+  scene.requestRenderMode = true;
+  scene.maximumRenderTimeChange = Infinity;
+
+  const D = Cesium.Math.toRadians, R = Cesium.Math.toDegrees;
+  camera.setView({ destination: Cesium.Cartesian3.fromDegrees(135.7477, 34.9751, 400), orientation: { heading: 0, pitch: D(-30), roll: 0 } }); // 起点：京都・東寺の約600m南から北向き
+
+  let tileset = null, reliefOn = false;
+  // Google の出典：全文が1行に収まる幅（約640px超）では画面に出し、狭いときだけ「Data attribution」のボタンにまとめる
+  // スマホの横向き（タッチ操作で高さ500px以下）も、下端の傾きスライダーと重なって全文が出せないため、ボタンにまとめる
+  const CREDIT_WIDE_PX = 640, creditsOnScreen = () => innerWidth > CREDIT_WIDE_PX && !matchMedia("(pointer: coarse) and (max-height: 500px)").matches;
+  addEventListener("resize", () => { if (tileset) { tileset.showCreditsOnScreen = creditsOnScreen(); scene.requestRender(); } });
+  async function loadTiles() {
+    const key = store.get(KEY, "");
+    if (tileset) { scene.primitives.remove(tileset); tileset = null; }
+    if (!key) { toast("上の ⓘ から API キーを登録すると、地図が表示されます。"); return; }
+    toast("地図を読み込んでいます…");
+    try {
+      tileset = await Cesium.Cesium3DTileset.fromUrl("https://tile.googleapis.com/v1/3dtiles/root.json?key=" + encodeURIComponent(key), { showCreditsOnScreen: creditsOnScreen() });
+      tileset.show = !reliefOn;   // 起伏モード中に読み込みが終わったら、隠したままにする
+      scene.primitives.add(tileset);
+      scene.requestRender();
+      toast("準備ができました。スティックやキーボードで飛んでみてください。", 3500);
+    } catch (e) {
+      // 429 は「回数が多すぎる」。Google Cloud で決めた1日の上限に達したとき
+      if ((e && e.statusCode === 429) || /\b429\b/.test(e && e.message ? e.message : String(e))) {
+        toast("今日の地図の読み込み回数の上限（Google Cloud で設定した回数）に達しました。日本時間の午後4時ごろ（冬時間は午後5時ごろ）に元に戻ります。");
+        return;
+      }
+      toast("地図を読み込めませんでした。API キーが正しいか、Map Tiles API が有効になっているかを確認してください。（" + (e && e.message ? e.message : e) + "）");
+    }
+  }
+
+  // ---- 入力の状態 ----
+  const input = { fx: 0, fy: 0, up: 0, turn: 0, tilt: 0 };
+  const keys = new Set();
+  const speeds = [12, 45, 180]; let speedIdx = 1;
+  function showSpeed() { $("speedBtn").textContent = "●".repeat(speedIdx + 1) + "○".repeat(2 - speedIdx); }
+  function cycleSpeed() { speedIdx = (speedIdx + 1) % 3; showSpeed(); }
+  showSpeed();
+  $("speedBtn").onclick = cycleSpeed;
+
+  const typing = () => { const a = document.activeElement; return a && (a.tagName === "INPUT" && a.type !== "range"); };
+  addEventListener("keydown", (e) => {
+    if (typing()) return;
+    if (e.key === "Shift" && !e.repeat) cycleSpeed();
+    keys.add(e.code);
+    if (["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"].includes(e.code)) e.preventDefault();
+  });
+  addEventListener("keyup", (e) => keys.delete(e.code));
+  // 長押しで画像や文字のメニュー（ダウンロード・共有など）が出ないようにする。入力欄は貼り付けに使うので除く
+  addEventListener("contextmenu", (e) => { if (!(e.target.closest && e.target.closest("input"))) e.preventDefault(); });
+  addEventListener("blur", () => keys.clear());
+
+  // スティック
+  const stick = $("stick"), knob = $("knob");
+  let stickId = null;
+  function moveKnob(e) {
+    const r = stick.getBoundingClientRect();
+    const cx = r.left + r.width / 2, cy = r.top + r.height / 2, max = r.width / 2 - 20;
+    let dx = e.clientX - cx, dy = e.clientY - cy;
+    const len = Math.hypot(dx, dy);
+    if (len > max) { dx *= max / len; dy *= max / len; }
+    knob.style.transform = `translate(${dx}px, ${dy}px)`;
+    input.fx = dx / max; input.fy = -dy / max;
+  }
+  stick.addEventListener("pointerdown", (e) => { stickId = e.pointerId; stick.setPointerCapture(e.pointerId); moveKnob(e); });
+  stick.addEventListener("pointermove", (e) => { if (e.pointerId === stickId) moveKnob(e); });
+  const release = (e) => { if (e.pointerId !== stickId) return; stickId = null; knob.style.transform = ""; input.fx = input.fy = 0; };
+  stick.addEventListener("pointerup", release);
+  stick.addEventListener("pointercancel", release);
+
+  // 右下のボタン（押している間だけ動く）
+  const held = { up: false, down: false, left: false, right: false };
+  document.querySelectorAll("#pad button[data-act]").forEach((b) => {
+    const act = b.dataset.act;
+    const on = (e) => { e.preventDefault(); b.setPointerCapture(e.pointerId); held[act] = true; b.classList.add("on"); };
+    const off = () => { held[act] = false; b.classList.remove("on"); };
+    b.addEventListener("pointerdown", on);
+    b.addEventListener("pointerup", off);
+    b.addEventListener("pointercancel", off);
+    b.addEventListener("contextmenu", (e) => e.preventDefault());
+  });
+
+  // 傾きスライダー
+  const pitchEl = $("pitch");
+  let pitchDeg = -25, pitchFromSlider = false;
+  pitchEl.addEventListener("input", () => { stopOrbit(); pitchDeg = +pitchEl.value; pitchFromSlider = true; scene.requestRender(); });
+
+  // ---- 毎フレームの移動 ----
+  const scratch = new Cesium.Matrix4(), off = new Cesium.Cartesian3(), wv = new Cesium.Cartesian3();
+  let last = performance.now();
+  scene.preRender.addEventListener(() => {
+    // 休んでいた直後の1コマで大きく動かないよう、間が空いたら1/60秒として扱う
+    const now = performance.now(), gap = (now - last) / 1000, dt = gap > 0.1 ? 1 / 60 : gap; last = now;
+    const k = (c) => keys.has(c) ? 1 : 0;
+    const fwd = Cesium.Math.clamp(input.fy + k("KeyW") - k("KeyS"), -1, 1);
+    const side = Cesium.Math.clamp(input.fx + k("KeyD") - k("KeyA"), -1, 1);
+    const vert = (held.up ? 1 : 0) - (held.down ? 1 : 0) + k("ArrowUp") - k("ArrowDown");
+    const turn = (held.right ? 1 : 0) - (held.left ? 1 : 0) + k("ArrowRight") - k("ArrowLeft");
+    const tiltKey = k("KeyX") - k("KeyZ");
+
+    // 周回中：何か操作したら止めて普通の操縦に戻る。操作がなければ回り続ける
+    if (orbit && (fwd || side || vert || turn || tiltKey)) stopOrbit();
+    if (orbit) { if (orbit.ready && !flying) stepOrbit(dt); return; }
+
+    const carto = camera.positionCartographic;
+    let heading = camera.heading;
+    if (!pitchFromSlider) pitchDeg = R(camera.pitch);
+    pitchFromSlider = false;
+
+    const following = follow && !flying;
+    if (turn || flying) northing = false;   // 自分で旋回したら「北を向く」は取りやめ
+    // 飛行の前後の回転（その場で目的地へ向く／着いて北を向く）：操作したらその場で止める
+    if (turning && (fwd || side || vert || turn || tiltKey)) { const t = turning; turning = null; t.done(true); }
+    if (fwd || side || vert || turn || tiltKey || following || northing || turning || pitchDeg !== R(camera.pitch)) {
+      // 高いところほど速く飛ぶ
+      const v = speeds[speedIdx] * Math.max(1, carto.height / 300) * dt;
+      heading += D(26.25) * turn * dt;
+      if (northing) {
+        // 近い向きの回り方で、毎秒120度まで北へ回る
+        const d = Cesium.Math.negativePiToPi(-heading), step = D(120) * dt;
+        if (Math.abs(d) <= step) { heading = 0; northing = false; } else heading += Math.sign(d) * step;
+      }
+      if (turning) {
+        // 毎秒90度で、近い回り方で目標の向きへ。着いたら次の段階へ
+        const d = Cesium.Math.negativePiToPi(turning.to - heading), step = D(TURN_DEG) * dt;
+        if (Math.abs(d) <= step) { heading = turning.to; const t = turning; turning = null; t.done(false); } else heading += Math.sign(d) * step;
+      }
+      pitchDeg = Cesium.Math.clamp(pitchDeg + 45 * tiltKey * dt, -89, 0);
+      const e = Math.cos(heading) * side + Math.sin(heading) * fwd;
+      const n = -Math.sin(heading) * side + Math.cos(heading) * fwd;
+      // 対地高度維持中は ▲▼ で「保つ高さ」を変え、上下の移動はあとでまとめて行う
+      // 下げられるのは30mまで（今の高さが30m未満なら、その高さまで）
+      if (following) aglTarget = Math.max(Math.min(aglTarget, AGL_MIN), aglTarget + vert * v * 0.6);
+      Cesium.Cartesian3.fromElements(e * v, n * v, following ? 0 : vert * v * 0.6, off);
+      Cesium.Transforms.eastNorthUpToFixedFrame(camera.positionWC, Cesium.Ellipsoid.WGS84, scratch);
+      Cesium.Matrix4.multiplyByPoint(scratch, off, wv);
+      if (following) followGround(wv, dt, vert !== 0);   // ▲▼を押している間は直接動かし、手を放すとその場で止まる
+      camera.setView({ destination: wv, orientation: { heading, pitch: D(pitchDeg), roll: 0 } });
+      pitchEl.value = Math.round(pitchDeg);
+    }
+  });
+
+  // ---- コンパス（北を上に固定し、進行方向を矢印で示す。押すと北を向く） ----
+  let northing = false, turning = null;   // turning：飛行の前後の回転 { to: 目標の向き, done: 終わったときの処理(止められたら true) }
+  const needle = $("needle");
+  scene.postRender.addEventListener(() => { needle.setAttribute("transform", "rotate(" + R(camera.heading).toFixed(1) + ")"); });
+  $("compass").onclick = () => { if (!flying) { stopOrbit(); northing = true; } };
+
+  // ---- 周回撮影（中心を画面の真ん中に見ながら、今の高さと距離のまま1周約60秒で反時計回りに回る） ----
+  // 中心：検索・現在地で飛んできた場所の近く（1km以内）ならその場所。それ以外は画面の真ん中に見えているあたり
+  // 画面の真ん中の地点は、3D地図から割り出さず（誤差が大きかったため）、高さと傾きから計算する
+  const ORBIT_SEC = 60, orbitBtn = $("orbitBtn");
+  let orbit = null, lastPlace = null;
+  const ofr = new Cesium.Matrix4(), oinv = new Cesium.Matrix4(), oloc = new Cesium.Cartesian3(), opos = new Cesium.Cartesian3();
+  // ある地点の地面（建物があれば屋上）の高さ。起伏モードは地形から、Google の地図は読み込み済みの3D地図から、測れなければ国土地理院の標高API
+  async function groundAt(lon, lat) {
+    const c = Cesium.Cartographic.fromDegrees(lon, lat);
+    let h = reliefOn && scene.globe ? scene.globe.getHeight(c) : tileset && tileset.show && scene.sampleHeightSupported ? scene.sampleHeight(c) : undefined;
+    if (h === undefined) { const e = await elevation(lon, lat); h = e === null ? undefined : e + GEOID; }
+    return h;
+  }
+  function stopOrbit() {
+    if (!orbit) return;
+    orbit = null;
+    orbitBtn.classList.remove("on");
+    orbitBtn.setAttribute("aria-pressed", "false");
+  }
+  async function startOrbit() {
+    const me = orbit = { ready: false };
+    orbitBtn.classList.add("on");
+    orbitBtn.setAttribute("aria-pressed", "true");
+    const c = camera.positionCartographic, camLon = R(c.longitude), camLat = R(c.latitude), camH = c.height;
+    let lon, lat, label;
+    const near = lastPlace && Cesium.Cartesian3.distance(Cesium.Cartesian3.fromDegrees(camLon, camLat), Cesium.Cartesian3.fromDegrees(lastPlace.lon, lastPlace.lat)) < 1000;
+    if (near) {
+      ({ lon, lat } = lastPlace); label = lastPlace.name ? lastPlace.name + " の" : "目的地の";
+    } else {
+      // 真下の地面からの高さと、見下ろす角度から、視線が地面に届くまでの水平距離を出す（ほぼ水平なら前方1km。100m〜3kmの範囲）
+      const g0 = await groundAt(camLon, camLat);
+      if (orbit !== me) return;
+      const agl = Math.max(camH - (g0 ?? 0), 10), down = -camera.pitch;
+      const dist = down < D(5) ? 1000 : Cesium.Math.clamp(agl / Math.tan(down), 100, 3000);
+      const hd = camera.heading;
+      lat = camLat + R(dist * Math.cos(hd) / 6378137);
+      lon = camLon + R(dist * Math.sin(hd) / (6378137 * Math.cos(c.latitude)));
+      label = "画面の真ん中あたりの";
+    }
+    const gh = await groundAt(lon, lat);
+    if (orbit !== me) return;   // 待っている間に止めた・操作した
+    // 中心を原点とする「東・北・上」の座標で、カメラの位置（角度・距離・高さ）を覚えておく
+    Cesium.Transforms.eastNorthUpToFixedFrame(Cesium.Cartesian3.fromDegrees(lon, lat, gh ?? 0), Cesium.Ellipsoid.WGS84, me.frame = new Cesium.Matrix4());
+    Cesium.Matrix4.inverseTransformation(me.frame, oinv);
+    Cesium.Matrix4.multiplyByPoint(oinv, camera.positionWC, oloc);
+    me.r = Math.max(Math.hypot(oloc.x, oloc.y), 50);
+    me.a = Math.atan2(oloc.x, oloc.y);   // 中心から見たカメラの方角（北から時計回り）
+    me.u = oloc.z;
+    me.h0 = camera.heading; me.p0 = camera.pitch; me.t = 0;   // 向きは最初の1.5秒でなめらかに中心へ向ける
+    me.ready = true;
+    toast(label + "周りを回ります（1周約" + ORBIT_SEC + "秒）。操作すると止まります。", 1500);
+  }
+  function stepOrbit(dt) {
+    const o = orbit;
+    o.a -= 2 * Math.PI / ORBIT_SEC * dt;   // 上から見て反時計回り
+    o.t = Math.min(1, o.t + dt / 1.5);
+    Cesium.Cartesian3.fromElements(o.r * Math.sin(o.a), o.r * Math.cos(o.a), o.u, oloc);
+    Cesium.Matrix4.multiplyByPoint(o.frame, oloc, opos);
+    const s = o.t * o.t * (3 - 2 * o.t);
+    const heading = o.h0 + Cesium.Math.negativePiToPi(o.a + Math.PI - o.h0) * s;
+    const pitch = o.p0 + (-Math.atan2(o.u, o.r) - o.p0) * s;
+    camera.setView({ destination: opos, orientation: { heading, pitch, roll: 0 } });
+  }
+  orbitBtn.onclick = () => {
+    if (orbit) { stopOrbit(); toast("周回を止めました。", 1000); return; }
+    if (flying) return;
+    northing = false;
+    startOrbit();
+  };
+
+  // ---- 対地高度維持（真下の地面・建物からの高さを保つ） ----
+  const AGL_MIN = 30;
+  let follow = false, flying = false, aglTarget = 0, groundH, groundLast, groundSeen = 0;   // groundLast/Seen：直前に測れた地面の高さと、その時刻
+  const gc = new Cesium.Cartographic();
+  // 真下の高さは、読み込み済みの3D地図から測る（描画の外で0.1秒おき。測れないときは undefined）
+  // 起伏モードでは、国土地理院の地形から直接読む（軽い）
+  function measureGround() {
+    if (reliefOn) groundH = scene.globe.getHeight(camera.positionCartographic);
+    else groundH = tileset && scene.sampleHeightSupported ? scene.sampleHeight(camera.positionCartographic) : undefined;
+    if (groundH !== undefined) { groundLast = groundH; groundSeen = Date.now(); }
+    return groundH;
+  }
+  setInterval(() => { if (follow) measureGround(); }, 100);
+  function followGround(pos, dt, direct) {
+    if (groundH === undefined) return;   // 測れないうちは今の高度のまま
+    const c = Cesium.Cartographic.fromCartesian(pos, Cesium.Ellipsoid.WGS84, gc);
+    const diff = groundH + aglTarget - c.height;
+    // ▲▼を押している間は目標の高さへそのまま動かす（後追いにすると、手を放した後も進み続けるため）
+    // 押していないときは、上がるのは速め、下がるのはゆっくり（急な上下を和らげる）
+    c.height += direct ? diff : diff * Math.min(1, dt * (diff > 0 ? 4 : 1.2));
+    Cesium.Cartographic.toCartesian(c, Cesium.Ellipsoid.WGS84, pos);
+  }
+  // 今の地面からの高さを、そのまま保つ高さにする（30m未満でも引き上げない）。測れなければ false
+  function startFollow() {
+    const gh = measureGround() ?? (Date.now() - groundSeen < 2000 ? groundLast : undefined);   // 測れなかった瞬間は、2秒以内に測れた値を使う
+    if (gh === undefined) return false;
+    aglTarget = Math.max(1, camera.positionCartographic.height - gh);
+    return true;
+  }
+  $("aglBtn").onclick = () => {
+    if (!follow && !startFollow()) { toast("地面の高さを測れないため、高さ維持を始められません。", 2500); return; }
+    follow = !follow;
+    $("aglBtn").classList.toggle("on", follow);
+    $("aglBtn").setAttribute("aria-pressed", follow);
+    if (follow) {
+      toast("地面から " + Math.round(aglTarget) + " m の高さを保ちます。▲▼で高さを変えられます。", 1500);
+    } else {
+      toast("高さの自動調整を止めました。", 1000);
+    }
+  };
+
+  // ---- 起伏モード（国土地理院の標高データで地形を立体にし、色別標高図と陰影起伏図を重ねる。日本国内のみ） ----
+  // 標高タイル（PNG）の1画素 = R*65536 + G*256 + B（0.01m 単位）。2^23 はデータなし（海など）
+  // 国土地理院の標高は海面からの高さなので、地図の基準（楕円体）に合わせるため、日本付近のおおよその差 37m を足す
+  const GEOID = 37, DEM_MAX = 14, demCache = new Map();
+  function demTile(z, x, y) {
+    const k = z + "/" + x + "/" + y;
+    if (!demCache.has(k)) {
+      if (demCache.size > 300) demCache.delete(demCache.keys().next().value);   // 古いものから捨てる
+      demCache.set(k, fetch("https://cyberjapandata.gsi.go.jp/xyz/dem_png/" + k + ".png")
+        .then((r) => r.ok ? r.blob() : null)
+        .then((b) => b && createImageBitmap(b))
+        .then((img) => {
+          if (!img) return null;   // 日本の外などデータのない所
+          const cv = document.createElement("canvas"); cv.width = cv.height = 256;
+          const cx = cv.getContext("2d", { willReadFrequently: true }); cx.drawImage(img, 0, 0);
+          const d = cx.getImageData(0, 0, 256, 256).data, h = new Float32Array(65536);
+          for (let i = 0; i < 65536; i++) {
+            const v = d[i * 4] * 65536 + d[i * 4 + 1] * 256 + d[i * 4 + 2];
+            h[i] = v === 8388608 ? 0 : (v < 8388608 ? v : v - 16777216) * 0.01;
+          }
+          return h;
+        })
+        .catch(() => null));
+    }
+    return demCache.get(k);
+  }
+  const N = 65;   // 1枚の地形を 65×65 点で作る
+  const terrain = new Cesium.CustomHeightmapTerrainProvider({
+    width: N, height: N, tilingScheme: new Cesium.WebMercatorTilingScheme(), credit: "国土地理院",
+    callback: async (x, y, z) => {
+      const out = new Float32Array(N * N);
+      if (z < 1) return out;
+      // 14段階より細かい所は、14段階のデータを引き伸ばして使う
+      const zz = Math.min(z, DEM_MAX), sc = 2 ** (z - zz), px = Math.floor(x / sc), py = Math.floor(y / sc);
+      const h = await demTile(zz, px, py);
+      if (!h) return out;
+      const ox = (x - px * sc) / sc * 256, oy = (y - py * sc) / sc * 256, step = 256 / sc / (N - 1);
+      for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) {
+        // なめらかにするため、周りの4画素から割り出す
+        const fx = Math.min(ox + i * step, 255), fy = Math.min(oy + j * step, 255);
+        const x0 = Math.floor(fx), y0 = Math.floor(fy), x1 = Math.min(x0 + 1, 255), y1 = Math.min(y0 + 1, 255), ax = fx - x0, ay = fy - y0;
+        const top = h[y0 * 256 + x0] * (1 - ax) + h[y0 * 256 + x1] * ax, bot = h[y1 * 256 + x0] * (1 - ax) + h[y1 * 256 + x1] * ax;
+        out[j * N + i] = top * (1 - ay) + bot * ay + GEOID;
+      }
+      return out;
+    }
+  });
+  function gsiLayer(name, min, max) {
+    return new Cesium.UrlTemplateImageryProvider({
+      url: "https://cyberjapandata.gsi.go.jp/xyz/" + name + "/{z}/{x}/{y}.png",
+      minimumLevel: min, maximumLevel: max, credit: "国土地理院"
+    });
+  }
+  // 国土地理院の地形に貼る絵：起伏モードは色別標高図＋陰影起伏図、地図モードは標準地図。どちらか一方だけ（null は Google の3D地図）
+  // reliefOn は「国土地理院の地形を表示中」（起伏・地図のどちらでも true）
+  let gsiMode = null, layers = null;
+  function setGsiMode(mode) {
+    gsiMode = mode; reliefOn = !!mode;
+    if (mode && !scene.globe) {
+      // 初めて起伏・地図モードにしたときだけ、地形の土台を作る
+      const g = new Cesium.Globe(Cesium.Ellipsoid.WGS84);
+      g.terrainProvider = terrain;
+      g.baseColor = Cesium.Color.fromCssColorString("#1d2a33");
+      g.depthTestAgainstTerrain = true;
+      scene.globe = g;
+      layers = {
+        relief: [g.imageryLayers.addImageryProvider(gsiLayer("relief", 5, 15)), g.imageryLayers.addImageryProvider(gsiLayer("hillshademap", 2, 16))],
+        map: [g.imageryLayers.addImageryProvider(gsiLayer("std", 5, 18))]
+      };
+      layers.relief[1].alpha = 0.45;
+    }
+    if (layers) for (const [k, ls] of Object.entries(layers)) ls.forEach((l) => { l.show = k === mode; });
+    if (scene.globe) scene.globe.show = !!mode;
+    if (tileset) tileset.show = !mode;
+    for (const [id, m] of [["reliefBtn", "relief"], ["mapBtn", "map"]]) {
+      $(id).classList.toggle("on", mode === m);
+      $(id).setAttribute("aria-pressed", mode === m);
+    }
+    if (follow) startFollow();
+    scene.requestRender();
+  }
+  $("reliefBtn").onclick = () => {
+    setGsiMode(gsiMode === "relief" ? null : "relief");
+    toast(gsiMode
+      ? "起伏モード：国土地理院の標高データで地形を表示しています（日本国内のみ。建物や木は表示されません）。"
+      : "Google の3D地図に戻しました。", gsiMode ? 1500 : 1000);
+  };
+  $("mapBtn").onclick = () => {
+    setGsiMode(gsiMode === "map" ? null : "map");
+    toast(gsiMode
+      ? "地図モード：国土地理院の地図を地形に重ねて表示しています（日本国内のみ）。真上近くから見下ろすと文字が読みやすくなります。"
+      : "Google の3D地図に戻しました。", gsiMode ? 1500 : 1000);
+  };
+
+  // ---- 機体の真下の住所（国土地理院の逆ジオコーダ。町丁目まで）。ボタンを押したときに1回だけ調べ、動き出したら消す ----
+  // 3D地図から地点を割り出さず、カメラのいる位置の緯度・経度をそのまま使う
+  const addrEl = $("addr"), addrBtn = $("addrBtn");
+  let addrAt = null, addrSeq = 0;
+  function hideAddr() { addrAt = null; addrSeq++; addrEl.hidden = true; addrBtn.classList.remove("on"); }
+  addrBtn.onclick = async () => {
+    const c = camera.positionCartographic, lon = R(c.longitude), lat = R(c.latitude), seq = ++addrSeq;
+    addrAt = Cesium.Cartesian3.fromDegrees(lon, lat);
+    addrEl.textContent = "住所を調べています…"; addrEl.hidden = false; addrBtn.classList.add("on");
+    try {
+      const [res, muni] = await Promise.all([
+        fetch(`https://mreversegeocoder.gsi.go.jp/reverse-geocoder/LonLatToAddress?lat=${lat.toFixed(6)}&lon=${lon.toFixed(6)}`).then((r) => r.json()),
+        loadMuni()
+      ]);
+      if (seq !== addrSeq) return;   // 待っている間に動き出した・押し直した
+      const r = res && res.results;
+      const town = r && r.lv01Nm && r.lv01Nm !== "－" ? r.lv01Nm : "";
+      const city = r ? muni[String(parseInt(r.muniCd, 10))] || "" : "";
+      addrEl.textContent = city || town ? "真下：" + [city, town].filter(Boolean).join(" ") : "真下：住所なし（海の上・日本の外など）";
+    } catch (e) {
+      if (seq === addrSeq) addrEl.textContent = "住所を調べられませんでした";
+    }
+  };
+  // 調べた地点から地図上で 30m 以上動いたら、古い住所なので消す（向きや高さを変えるだけなら残す）
+  setInterval(() => {
+    if (!addrAt) return;
+    const c = camera.positionCartographic;
+    if (Cesium.Cartesian3.distance(Cesium.Cartesian3.fromRadians(c.longitude, c.latitude), addrAt) > 30) hideAddr();
+  }, 300);
+
+  // ---- 描き直しの見張り役：操作中・飛行中・高さ維持中・北へ回転中・周回中・地図の読み込み中だけ、毎コマ描き直しを頼む ----
+  // 読み込み中も描き続けないと、届いた地図が次に触るまで画面に出ないことがある
+  const loading = () => (tileset && tileset.show && !tileset.tilesLoaded) || (reliefOn && scene.globe && !scene.globe.tilesLoaded);
+  (function watch() {
+    if (keys.size || stickId !== null || held.up || held.down || held.left || held.right || follow || northing || flying || orbit || loading()) scene.requestRender();
+    requestAnimationFrame(watch);
+  })();
+
+  // 計器
+  setInterval(() => {
+    const c = camera.positionCartographic;
+    $("gAlt").textContent = Math.round(c.height).toLocaleString();
+    $("gPitch").textContent = Math.round(R(camera.pitch));
+    if (!follow) measureGround();   // 高さ維持中は0.1秒おきに測っているので、オフのときだけここで測る
+    $("gAgl").textContent = groundH === undefined ? "---" : Math.round(c.height - groundH).toLocaleString();
+    if (document.activeElement !== pitchEl) pitchEl.value = Math.round(R(camera.pitch));
+  }, 200);
+
+  // 指定地点を少し南の上空から北向きに見下ろす位置へ飛ぶ
+  // 国土地理院の標高API で地面の高さ（海面から）を調べる。日本の外や失敗したときは null
+  async function elevation(lon, lat) {
+    try {
+      const r = await fetch(`https://cyberjapandata2.gsi.go.jp/general/dem/scripts/getelevation.php?lon=${lon.toFixed(6)}&lat=${lat.toFixed(6)}&outtype=JSON`, { signal: AbortSignal.timeout(3000) });
+      const e = (await r.json()).elevation;
+      return typeof e === "number" ? e : null;
+    } catch (err) { return null; }
+  }
+  // ---- ピン：飛んだ先、または長押しした地点に1本だけ立てる。次の検索・長押しまで動かない ----
+  const PIN_SVG = '<svg xmlns="http://www.w3.org/2000/svg" width="34" height="46" viewBox="0 0 34 46"><path d="M17 45C17 45 3 28 3 16a14 14 0 0 1 28 0c0 12-14 29-14 29z" fill="#e53935" stroke="#fff" stroke-width="2.5"/><circle cx="17" cy="16" r="5.5" fill="#fff"/></svg>';
+  let pin = null, pinSeq = 0, pinAt = null;
+  // h は地面の高さ（楕円体の高さ）。わからないときは Google の3D地図から求める
+  async function setPin(lon, lat, label, h) {
+    const seq = ++pinSeq;
+    if (h === undefined) {
+      try { h = await Promise.race([scene.sampleHeightMostDetailed([Cesium.Cartographic.fromDegrees(lon, lat)]).then((r) => r[0].height), new Promise((_, no) => setTimeout(no, 3000))]); } catch (e) { h = undefined; }
+    }
+    if (seq !== pinSeq) return;   // 後から立てたピンを優先
+    pinAt = { lon, lat, h, label };
+    const position = Cesium.Cartesian3.fromDegrees(lon, lat, h ?? 0);
+    if (!pin) {
+      pin = viewer.entities.add({
+        billboard: { image: "data:image/svg+xml;charset=utf-8," + encodeURIComponent(PIN_SVG), verticalOrigin: Cesium.VerticalOrigin.BOTTOM, disableDepthTestDistance: Infinity },
+        label: { font: "600 14px sans-serif", fillColor: Cesium.Color.WHITE, outlineColor: Cesium.Color.BLACK, outlineWidth: 4, style: Cesium.LabelStyle.FILL_AND_OUTLINE, verticalOrigin: Cesium.VerticalOrigin.BOTTOM, pixelOffset: new Cesium.Cartesian2(0, -50), disableDepthTestDistance: Infinity }
+      });
+    }
+    pin.position = position;
+    pin.label.text = label;
+    scene.requestRender();
+  }
+  // ---- 進む・戻る（飛んだ場所の履歴。飛び出す前の視点・ピン・周回の中心を覚えておく） ----
+  // 場所へ飛ぶ秒数（2〜10秒。設定画面で変える。真下ビューは3秒のまま）。飛行前後の回転は毎秒90度（コンパスの北向きは120度のまま）
+  const FLY_KEY = "droneEarth.flySec", TRAIL_MAX = 20, TURN_DEG = 90;
+  let flySec = Cesium.Math.clamp(Math.round(+store.get(FLY_KEY, 5)) || 5, 2, 30);
+  // 近い場所（水平距離5km未満）は、設定が長くても最大10秒
+  const NEAR_M = 5000, NEAR_SEC = 10, flyDur = (meters) => meters < NEAR_M ? Math.min(flySec, NEAR_SEC) : flySec;
+  $("flySec").value = flySec; $("flySecVal").textContent = flySec + " 秒";
+  $("flySec").addEventListener("input", (e) => { flySec = +e.target.value; $("flySecVal").textContent = flySec + " 秒"; store.set(FLY_KEY, flySec); });
+  $("flySec").addEventListener("change", (e) => e.target.blur());   // 操作後は、キーボードの矢印で飛行と競合しないよう外す
+  const trail = [];
+  let trailAt = -1;
+  const backBtn = $("backBtn"), fwdBtn = $("fwdBtn");
+  function setTrailBtns() { backBtn.disabled = trailAt <= 0; fwdBtn.disabled = trailAt >= trail.length - 1; }
+  const snapView = () => ({
+    view: { destination: Cesium.Cartesian3.clone(camera.positionWC), heading: camera.heading, pitch: camera.pitch },
+    pin: pinAt ? { ...pinAt } : null, place: lastPlace ? { ...lastPlace } : null
+  });
+  // 飛び出すとき：今の視点を、今いる項目に上書きし、行き先の項目を足す。戻った先からさらに飛ぶと、「進む」の先は捨てる
+  function trailDepart() {
+    const dep = snapView();
+    if (trailAt < 0) { trail.push(dep); trailAt = 0; }
+    else { trail.length = trailAt + 1; trail[trailAt] = dep; }
+    const entry = {};
+    trail.push(entry); trailAt++;
+    if (trail.length > TRAIL_MAX) { trail.shift(); trailAt--; }
+    setTrailBtns();
+    return entry;
+  }
+  function trailGo(delta) {
+    if (flying) return;
+    const to = trailAt + delta;
+    if (to < 0 || to >= trail.length || !trail[to].view) return;
+    stopOrbit();
+    downBack = null; setDownBtn(false);
+    trail[trailAt] = snapView();   // 今の視点を覚えておく（逆向きに戻れるように）
+    trailAt = to; setTrailBtns();
+    const e = trail[to];
+    if (e.pin) setPin(e.pin.lon, e.pin.lat, e.pin.label, e.pin.h);
+    lastPlace = e.place;
+    toast(delta < 0 ? "ひとつ前の視点へ戻ります" : "ひとつ先の視点へ進みます", 1500);
+    flyViewTurn(e.view.destination, e.view.heading, e.view.pitch);
+  }
+  // 進む・戻る用：500m以上離れているとき、①その場で行き先の方へ向く ②向きを保って飛ぶ ③着いたら、その視点の元の向きへ回る。近いときは従来どおり飛びながら向く
+  function flyViewTurn(destination, heading, pitch) {
+    flying = true; turning = null;
+    const done = () => setTimeout(() => { flying = false; if (follow) startFollow(); }, 0);
+    const cp = camera.positionCartographic, tp = Cesium.Cartographic.fromCartesian(destination);
+    const east = (R(tp.longitude) - R(cp.longitude)) * Math.cos(cp.latitude), north = R(tp.latitude) - R(cp.latitude);
+    const dist = Math.hypot(east, north) * 6378137 * Math.PI / 180, sec = flyDur(dist);
+    if (dist < 500) {
+      camera.flyTo({ destination, orientation: { heading, pitch, roll: 0 }, duration: sec, complete: done, cancel: done });
+      return;
+    }
+    const bearing = Math.atan2(east, north);
+    turning = {
+      to: bearing,
+      done: (stopped) => {
+        if (stopped) { done(); return; }
+        setTimeout(() => camera.flyTo({
+          destination, orientation: { heading: bearing, pitch, roll: 0 }, duration: sec,
+          complete: () => { turning = { to: heading, done }; scene.requestRender(); },
+          cancel: done
+        }), 0);
+      }
+    };
+    scene.requestRender();
+  }
+  backBtn.onclick = () => trailGo(-1);
+  fwdBtn.onclick = () => trailGo(1);
+
+  async function flyToPlace(lon, lat, name, clearBox) {
+    // 飛んでいる間は対地高度維持を休み、着いたらその場の高さを保ち直す
+    stopOrbit();
+    const entry = trailDepart();   // 飛び出す前の視点を履歴へ（lastPlace を書き換える前に）
+    downBack = null; setDownBtn(false);   // 真下ビューの「戻る先」は捨てる
+    lastPlace = { lon, lat, name };   // 周回撮影の中心に使う
+    flying = true;
+    turning = null;
+    const typed = $("q").value;   // 検索で飛んだときは、着いたら入力欄を空にする（飛行中に次の入力を始めていたら消さない）
+    const finish = () => { Object.assign(entry, snapView()); setTrailBtns(); if (clearBox && $("q").value === typed) $("q").value = ""; setTimeout(() => { flying = false; if (follow) startFollow(); }, 0); };
+    const done = finish;
+    // 目的地と、そこを眺める位置（少し南）の地面のうち高い方から 450m 上へ。山の中に入らないようにする
+    const [a, b] = await Promise.all([elevation(lon, lat), elevation(lon, lat - 0.0045)]);
+    const ground = a === null && b === null ? 0 : Math.max(a ?? -Infinity, b ?? -Infinity) + GEOID;
+    setPin(lon, lat, name, a === null ? undefined : a + GEOID);
+    const destination = Cesium.Cartesian3.fromDegrees(lon, lat - 0.0045, ground + 450);
+    // 500m以上離れているとき：①その場で目的地の方へ向く ②向きを保って飛ぶ ③着いたら北を向く。近いときは、従来どおり飛びながら北へ
+    const cp = camera.positionCartographic, east = (lon - R(cp.longitude)) * Math.cos(cp.latitude), north = lat - 0.0045 - R(cp.latitude);
+    const dist = Math.hypot(east, north) * 6378137 * Math.PI / 180, sec = flyDur(dist);
+    if (dist < 500) {
+      camera.flyTo({ destination, orientation: { heading: 0, pitch: D(-30), roll: 0 }, duration: sec, complete: done, cancel: done });
+      return;
+    }
+    const bearing = Math.atan2(east, north);
+    turning = {
+      to: bearing,
+      done: (stopped) => {
+        if (stopped) { done(); return; }
+        setTimeout(() => camera.flyTo({
+          destination, orientation: { heading: bearing, pitch: D(-30), roll: 0 }, duration: sec,
+          complete: () => { turning = { to: 0, done }; scene.requestRender(); },
+          cancel: done
+        }), 0);
+      }
+    };
+    scene.requestRender();
+  }
+
+  // ---- 真下ビュー：ピンの地面から150m上の真上へ飛んで真下を見る。もう一度押すと押す前の視点に戻る ----
+  const NADIR_AGL = 150, downBtn = $("downBtn");
+  let downBack = null;   // 戻る先（押す前のカメラ）
+  function setDownBtn(on) { downBtn.classList.toggle("on", on); downBtn.setAttribute("aria-pressed", on); }
+  function flyView(destination, heading, pitch, sec = 3) {
+    flying = true;
+    const done = () => setTimeout(() => { flying = false; if (follow) startFollow(); }, 0);
+    camera.flyTo({ destination, orientation: { heading, pitch, roll: 0 }, duration: sec, complete: done, cancel: done });
+  }
+  downBtn.onclick = async () => {
+    if (flying) return;
+    stopOrbit();
+    if (downBack) {
+      const b = downBack; downBack = null; setDownBtn(false);
+      toast("元の視点に戻します", 1000);
+      flyView(b.destination, b.heading, b.pitch);
+      return;
+    }
+    if (!pinAt) { toast("ピンがありません。先に場所を検索するか、地図を長押し（パソコンはダブルクリック）してください。", 2500); return; }
+    const g = pinAt.h ?? await groundAt(pinAt.lon, pinAt.lat);
+    if (g === undefined) { toast("地面の高さを測れないため、真下ビューにできません。", 2500); return; }
+    downBack = { destination: Cesium.Cartesian3.clone(camera.positionWC), heading: camera.heading, pitch: camera.pitch };
+    setDownBtn(true);
+    toast("真下ビュー（地面から " + NADIR_AGL + " m）", 1500);
+    flyView(Cesium.Cartesian3.fromDegrees(pinAt.lon, pinAt.lat, g + NADIR_AGL), camera.heading, D(-90));
+  };
+
+  // 地図を、スマホでは約0.6秒の長押し、パソコンではダブルクリックしたら、そこへピンを移す（ドラッグ・ピンチ・飛行中は対象外。軽いタップ・1回のクリックでは動かさない）
+  let tap = null, lastClick = null;
+  viewer.canvas.addEventListener("pointerdown", (e) => { tap = e.isPrimary ? { x: e.clientX, y: e.clientY, t: Date.now() } : null; });
+  viewer.canvas.addEventListener("pointerup", (e) => {
+    const t = tap; tap = null;
+    if (!t || flying || Math.hypot(e.clientX - t.x, e.clientY - t.y) > 8) return;
+    const now = Date.now();
+    if (e.pointerType === "mouse") {
+      // マウス：短いクリックを2回、0.4秒以内・15px以内で重ねたときだけ
+      if (now - t.t > 400) { lastClick = null; return; }
+      const lc = lastClick; lastClick = { x: e.clientX, y: e.clientY, t: now };
+      if (!lc || now - lc.t > 400 || Math.hypot(e.clientX - lc.x, e.clientY - lc.y) > 15) return;
+      lastClick = null;
+    } else if (now - t.t < 600) return;
+    const r = viewer.canvas.getBoundingClientRect();
+    const p = scene.pickPosition(new Cesium.Cartesian2(e.clientX - r.left, e.clientY - r.top));
+    if (!p) { toast("ここにはピンを立てられません。", 1500); return; }
+    const c = Cesium.Cartographic.fromCartesian(p);
+    const lon = R(c.longitude), lat = R(c.latitude);
+    setPin(lon, lat, lat.toFixed(6) + ", " + lon.toFixed(6), c.height);
+  });
+
+  // ---- 地名検索（OpenStreetMap の Nominatim と国土地理院の両方に聞き、候補から選ぶ） ----
+  // 国土地理院の結果に「福岡県那珂川市」を添えるため、市区町村コードの一覧を初回の検索時に1回だけ読む（文字列として読むだけで実行しない）
+  let muniP = null;
+  function loadMuni() {
+    return muniP = muniP || fetch("https://maps.gsi.go.jp/js/muni.js").then((r) => r.text()).then((t) => {
+      const m = {};
+      for (const x of t.matchAll(/MUNI_ARRAY\["(\d+)"\]\s*=\s*'([^']*)'/g)) { const p = x[2].split(","); m[x[1]] = p[1] + p[3].replace(/[\s　]/g, ""); }
+      return m;
+    }).catch(() => ({}));
+  }
+  async function searchOsm(q) {
+    const res = await fetch("https://nominatim.openstreetmap.org/search?format=jsonv2&addressdetails=1&limit=6&accept-language=ja&q=" + encodeURIComponent(q));
+    return (await res.json()).map((x) => {
+      const a = x.address || {};
+      const area = [a.province || a.state, a.city || a.town || a.village || a.county, a.suburb || a.quarter].filter(Boolean);
+      const name = x.name || x.display_name.split(",")[0];
+      return { name, area: area.filter((s) => s !== name).join(" "), lon: +x.lon, lat: +x.lat, src: "OSM" };
+    });
+  }
+  async function searchGsi(q) {
+    const [list, muni] = await Promise.all([fetch("https://msearch.gsi.go.jp/address-search/AddressSearch?q=" + encodeURIComponent(q)).then((r) => r.json()), loadMuni()]);
+    return list.slice(0, 6).map((x) => {
+      const t = x.properties.title, code = x.properties.addressCode;
+      const area = code ? muni[String(parseInt(code, 10))] || "" : "";
+      return { name: t, area: area && !t.startsWith(area) ? area : "", lon: x.geometry.coordinates[0], lat: x.geometry.coordinates[1], src: "国土地理院" };
+    });
+  }
+
+  // 日本語の検索語のとき、名前に検索語の頭2文字を含まない結果（近い文字を無理に拾った無関係な地名）を省く
+  function relevant(q, list) {
+    if (!/[぀-ヿ一-鿿]/.test(q)) return list;
+    const norm = (t) => t.replace(/[・\s　]/g, "");
+    const heads = q.split(/[\s　]+/).map(norm).filter((w) => w.length >= 2).map((w) => w.slice(0, 2));
+    return heads.length ? list.filter((p) => heads.some((h) => norm(p.name).includes(h))) : list;
+  }
+
+  // Photon（OpenStreetMap のデータを頭の一致で引ける無料サービス）：「押戸石」まで入れれば「押戸石の丘」が出る
+  async function searchPhoton(q) {
+    const res = await fetch("https://photon.komoot.io/api/?limit=5&lat=36&lon=138&q=" + encodeURIComponent(q));
+    return ((await res.json()).features || []).filter((f) => f.properties.name).map((f) => {
+      const p = f.properties, name = p.name;
+      const area = [p.state, p.city || p.county, p.district].filter(Boolean);
+      return { name, area: area.filter((s) => s !== name).join(" "), lon: f.geometry.coordinates[0], lat: f.geometry.coordinates[1], src: "OSM" };
+    });
+  }
+
+  // 日本語版ウィキペディア：観光地・名所に強い。位置情報のある記事だけを使う
+  async function searchWiki(q) {
+    const url = "https://ja.wikipedia.org/w/api.php?action=query&format=json&origin=*&generator=search&gsrlimit=10&prop=coordinates%7Cdescription&colimit=max&gsrsearch=" + encodeURIComponent(q);
+    const pages = Object.values(((await (await fetch(url)).json()).query || {}).pages || {}).sort((a, b) => a.index - b.index);
+    // 記事名に検索語のどれかが含まれるものだけ（「・」や空白の違いは無視）。無関係な記事が混ざるのを防ぐ
+    const norm = (t) => t.replace(/[・\s　]/g, "");
+    const words = q.split(/[\s　]+/).map(norm).filter((w) => w.length >= 2);
+    return pages.filter((p) => p.coordinates && words.some((w) => norm(p.title).includes(w))).slice(0, 4).map((p) => (
+      { name: p.title, area: p.description || "", lon: p.coordinates[0].lon, lat: p.coordinates[0].lat, src: "Wikipedia" }));
+  }
+
+  const resultsEl = $("results"), goBtn = $("searchForm").querySelector("button");
+  function closeResults() { resultsEl.hidden = true; resultsEl.textContent = ""; }
+  function go(p) { closeResults(); flyToPlace(p.lon, p.lat, p.name, true); toast(p.name + (p.area ? "（" + p.area + "）" : "") + " へ向かいます", 2500); $("q").blur(); }
+  $("searchForm").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const q = $("q").value.trim();
+    if (!q) { toast("場所の名前を入れてください。", 2500); return; }
+    // 「緯度, 経度」の形（Google マップなどの表記）は、検索せずその地点へそのまま飛ぶ
+    const ll = q.match(/^(-?\d+(?:\.\d+)?)\s*[,，、\s]\s*(-?\d+(?:\.\d+)?)$/);
+    if (ll && Math.abs(+ll[1]) <= 90 && Math.abs(+ll[2]) <= 180) { go({ name: ll[1] + ", " + ll[2], area: "", lon: +ll[2], lat: +ll[1] }); return; }
+    if (goBtn.disabled) return;
+    goBtn.disabled = true;   // OpenStreetMap の利用規約（1秒に1回まで）を守るため、続けて押せないようにする
+    closeResults();
+    const t0 = Date.now();
+    let [osm, wiki, gsi, photon] = await Promise.allSettled([searchOsm(q), searchWiki(q), searchGsi(q), searchPhoton(q)]);
+    // OSM は空白で区切った言葉を別々の単語として探すため、「泉水 キャンプ」では見つからず「泉水キャンプ」なら見つかることがある。
+    // 空白入りで OSM が0件だったときだけ、空白を抜いてもう一度聞く（1秒1回の決まりを守るため、前の問い合わせから1秒あける）
+    const joined = q.replace(/[\s　]+/g, "");
+    if (joined !== q && osm.status === "fulfilled" && !osm.value.length) {
+      await new Promise((r) => setTimeout(r, Math.max(0, 1000 - (Date.now() - t0))));
+      [osm] = await Promise.allSettled([searchOsm(joined)]);
+    }
+    setTimeout(() => { goBtn.disabled = false; }, 1000);
+    if (osm.status === "rejected" && wiki.status === "rejected" && gsi.status === "rejected" && photon.status === "rejected") { toast("地名検索に失敗しました。インターネット接続を確認してください。", 3500); return; }
+
+    // ウィキペディア（記事名で絞っているので外れが少ない）、OpenStreetMap、Photon（OSM の頭一致検索）、国土地理院の順に並べ、ほぼ同じ場所（300m以内）の重複は省く
+    const list = [];
+    for (const p of [...(wiki.value || []), ...relevant(q, osm.value || []), ...relevant(q, photon.value || []), ...(gsi.value || [])]) {
+      if (!list.some((o) => Math.abs(o.lat - p.lat) < 0.003 && Math.abs(o.lon - p.lon) < 0.0035 && o.name === p.name)) list.push(p);
+    }
+    if (!list.length) { toast("「" + q + "」は見つかりませんでした。別の言い方でお試しください。", 3500); return; }
+    if (list.length === 1) { go(list[0]); return; }
+
+    list.forEach((p) => {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.innerHTML = "<b></b><small></small>";
+      b.querySelector("b").textContent = p.name;
+      b.querySelector("small").textContent = [p.area, p.src].filter(Boolean).join("　");
+      b.onclick = () => go(p);
+      resultsEl.append(b);
+    });
+    const foot = document.createElement("div");
+    foot.className = "foot";
+    foot.innerHTML = '<span>検索：© OpenStreetMap contributors／Photon／Wikipedia／国土地理院</span><button type="button" aria-label="候補を閉じる">×</button>';
+    foot.querySelector("button").onclick = closeResults;
+    resultsEl.append(foot);
+    resultsEl.hidden = false;
+    $("q").blur();
+  });
+  addEventListener("keydown", (e) => { if (e.key === "Escape") closeResults(); });
+
+  // ---- 現在地（位置情報はこのページの中でだけ使い、送信・保存しない） ----
+  $("locBtn").onclick = () => {
+    if (!navigator.geolocation) { toast("このブラウザでは現在地を使えません。", 3000); return; }
+    toast("現在地を調べています…");
+    navigator.geolocation.getCurrentPosition(
+      (pos) => { flyToPlace(pos.coords.longitude, pos.coords.latitude, "現在地"); toast("現在地へ向かいます", 2500); },
+      (err) => toast(err.code === 1
+        ? "位置情報の利用が許可されていません。ブラウザの設定で、このサイトの位置情報を許可してください。"
+        : "現在地を取得できませんでした。しばらくしてからお試しください。", 4000),
+      { enableHighAccuracy: true, timeout: 15000, maximumAge: 60000 }
+    );
+  };
+
+  // スマホのとき、本体の自動回転がオフでも、アプリを使っている間は向きに従って回す（できない環境では何もしない）
+  if (matchMedia("(pointer: coarse)").matches) { try { screen.orientation.lock("any").catch(() => {}); } catch (e) {} }
+
+  // ---- 全画面表示（対応していないブラウザ、ホーム画面から全画面で開いたときはボタンを隠す） ----
+  const fsBtn = $("fsBtn"), root = document.documentElement;
+  if ((document.fullscreenEnabled || document.webkitFullscreenEnabled) && !matchMedia("(display-mode: fullscreen)").matches) {
+    fsBtn.onclick = () => {
+      const p = (document.fullscreenElement || document.webkitFullscreenElement)
+        ? (document.exitFullscreen || document.webkitExitFullscreen).call(document)
+        : (root.requestFullscreen || root.webkitRequestFullscreen).call(root);
+      if (p && p.catch) p.catch(() => toast("全画面表示にできませんでした。", 2500));
+    };
+  } else {
+    fsBtn.hidden = true;
+  }
+
+  // ---- シートの開閉 ----
+  function toggle(sheetId) { $(sheetId).hidden = !$(sheetId).hidden; }
+  $("setBtn").onclick = () => { $("keyInput").value = ""; toggle("setSheet"); };
+  $("keySave").onclick = () => {
+    const v = $("keyInput").value.trim();
+    if (!v) { $("keyInput").placeholder = "キーを貼り付けてください"; return; }
+    store.set(KEY, v); $("keyInput").value = ""; $("setSheet").hidden = true; loadTiles();
+  };
+  $("keyClear").onclick = () => { store.del(KEY); $("setSheet").hidden = true; loadTiles(); };
+
+  loadTiles();
+  if (!store.get(KEY, "")) $("setSheet").hidden = false;
+})();
+</script>
+</body>
+</html>
