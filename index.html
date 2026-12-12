@@ -97,6 +97,8 @@
   .flyrow input { flex: 1; min-width: 0; accent-color: var(--accent); }
   .flyrow b { min-width: 38px; text-align: right; font-weight: 500; color: var(--accent); font-variant-numeric: tabular-nums; }
   .row { display: flex; gap: 8px; margin-top: 10px; }
+  .sheet p.viewdata { color: var(--fg); font-variant-numeric: tabular-nums; user-select: text; -webkit-user-select: text; }
+  .sheet p.credit { margin-top: 16px; }
   .row button { height: 36px; padding: 0 12px; }
 
   #addr { left: 50%; transform: translateX(-50%); bottom: calc(176px + env(safe-area-inset-bottom, 0px)); padding: 4px 12px; font-size: 13px; white-space: nowrap; max-width: calc(100vw - 32px); box-sizing: border-box; overflow: hidden; text-overflow: ellipsis; pointer-events: none; }
@@ -198,7 +200,11 @@
   <h2 class="sub">飛ぶ時間</h2>
   <p>検索・現在地へ飛ぶときと、進む・戻るの秒数です。近い場所（約5km未満）は最大10秒です。真下ビューは3秒です。この端末に保存されます。</p>
   <label class="flyrow" for="flySec"><input id="flySec" type="range" min="2" max="30" step="1" value="5"><b id="flySecVal">5 秒</b></label>
-  <p>地図データ：Google（Map Tiles API）。地名検索：© OpenStreetMap contributors（Nominatim、Photon）、Wikipedia 日本語版、国土地理院 地名検索API。住所表示：国土地理院 逆ジオコーダ。起伏モード：国土地理院（標高タイル・色別標高図・陰影起伏図）。地図モード：国土地理院（標高タイル・標準地図）。</p>
+  <h2 class="sub">今の視点のデータ</h2>
+  <p>ⓘ を開いたときの視点です。「コピー」を押して、チャットに貼り付けてください。</p>
+  <p id="viewData" class="viewdata"></p>
+  <div class="row"><button id="viewCopy" type="button">コピー</button></div>
+  <p class="credit">地名検索：© OpenStreetMap contributors（Nominatim、Photon）、Wikipedia 日本語版、国土地理院 地名検索API。住所表示：国土地理院 逆ジオコーダ。</p>
 </div>
 
 <div id="addr" class="hud panel" aria-live="polite" hidden></div>
@@ -964,7 +970,23 @@
 
   // ---- シートの開閉 ----
   function toggle(sheetId) { $(sheetId).hidden = !$(sheetId).hidden; }
-  $("setBtn").onclick = () => { $("keyInput").value = ""; toggle("setSheet"); };
+  // 今の視点（経度・緯度・高さ・向き・傾き）。ⓘ を開いたときの値を表示し、コピーできる（起点の設定などに使う）
+  let viewText = "";
+  function snapViewText() {
+    const c = camera.positionCartographic;
+    const hd = D(((Math.round(R(camera.heading) * 10) / 10) % 360 + 360) % 360);   // 360.0° ではなく 0.0° と表示する
+    viewText = "経度 " + R(c.longitude).toFixed(6) + "　緯度 " + R(c.latitude).toFixed(6) + "　高さ " + c.height.toFixed(1) + " m　向き " + R(hd).toFixed(1) + "°　傾き " + R(camera.pitch).toFixed(1) + "°";
+    $("viewData").textContent = viewText;
+  }
+  $("viewCopy").onclick = async () => {
+    try { await navigator.clipboard.writeText(viewText); toast("コピーしました", 1200); }
+    catch (_) {
+      const r = document.createRange(); r.selectNodeContents($("viewData"));
+      const sel = getSelection(); sel.removeAllRanges(); sel.addRange(r);
+      toast("自動でコピーできません。選択された文字を長押ししてコピーしてください。", 3000);
+    }
+  };
+  $("setBtn").onclick = () => { $("keyInput").value = ""; snapViewText(); toggle("setSheet"); };
   $("keySave").onclick = () => {
     const v = $("keyInput").value.trim();
     if (!v) { $("keyInput").placeholder = "キーを貼り付けてください"; return; }
@@ -973,7 +995,7 @@
   $("keyClear").onclick = () => { store.del(KEY); $("setSheet").hidden = true; loadTiles(); };
 
   loadTiles();
-  if (!store.get(KEY, "")) $("setSheet").hidden = false;
+  if (!store.get(KEY, "")) { snapViewText(); $("setSheet").hidden = false; }
 })();
 </script>
 </body>
