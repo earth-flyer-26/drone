@@ -174,7 +174,7 @@
 
 <div id="tilt" class="hud panel">
   <label for="pitch">見下ろす</label>
-  <input id="pitch" type="range" min="-90" max="0" step="1" value="-25">
+  <input id="pitch" type="range" min="-90" max="0" step="1" value="-30">
   <span>水平</span>
 </div>
 
@@ -238,7 +238,7 @@
   scene.maximumRenderTimeChange = Infinity;
 
   const D = Cesium.Math.toRadians, R = Cesium.Math.toDegrees;
-  camera.setView({ destination: Cesium.Cartesian3.fromDegrees(139.7671, 35.6705, 420), orientation: { heading: 0, pitch: D(-25), roll: 0 } });
+  camera.setView({ destination: Cesium.Cartesian3.fromDegrees(135.7477, 34.9751, 400), orientation: { heading: 0, pitch: D(-30), roll: 0 } }); // 起点：京都・東寺の約600m南から北向き
 
   let tileset = null, reliefOn = false;
   // Google の出典：全文が1行に収まる幅（約640px超）では画面に出し、狭いときだけ「Data attribution」のボタンにまとめる
