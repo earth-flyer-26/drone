@@ -645,7 +645,7 @@
       return typeof e === "number" ? e : null;
     } catch (err) { return null; }
   }
-  // ---- ピン：飛んだ先、またはタップした地点に1本だけ立てる。次の検索・タップまで動かない ----
+  // ---- ピン：飛んだ先、または長押しした地点に1本だけ立てる。次の検索・長押しまで動かない ----
   const PIN_SVG = '<svg xmlns="http://www.w3.org/2000/svg" width="34" height="46" viewBox="0 0 34 46"><path d="M17 45C17 45 3 28 3 16a14 14 0 0 1 28 0c0 12-14 29-14 29z" fill="#e53935" stroke="#fff" stroke-width="2.5"/><circle cx="17" cy="16" r="5.5" fill="#fff"/></svg>';
   let pin = null, pinSeq = 0, pinAt = null;
   // h は地面の高さ（楕円体の高さ）。わからないときは Google の3D地図から求める
@@ -793,7 +793,7 @@
       flyView(b.destination, b.heading, b.pitch);
       return;
     }
-    if (!pinAt) { toast("ピンがありません。先に場所を検索するか、地図をタップしてください。", 2500); return; }
+    if (!pinAt) { toast("ピンがありません。先に場所を検索するか、地図を長押ししてください。", 2500); return; }
     const g = pinAt.h ?? await groundAt(pinAt.lon, pinAt.lat);
     if (g === undefined) { toast("地面の高さを測れないため、真下ビューにできません。", 2500); return; }
     downBack = { destination: Cesium.Cartesian3.clone(camera.positionWC), heading: camera.heading, pitch: camera.pitch };
@@ -802,12 +802,12 @@
     flyView(Cesium.Cartesian3.fromDegrees(pinAt.lon, pinAt.lat, g + NADIR_AGL), camera.heading, D(-90));
   };
 
-  // 地図を軽くタップしたら、そこへピンを移す（ドラッグ・ピンチ・長押し・飛行中は対象外）
+  // 地図を約0.6秒そっと押し続けたら、そこへピンを移す（ドラッグ・ピンチ・飛行中は対象外。軽いタップでは動かさない）
   let tap = null;
   viewer.canvas.addEventListener("pointerdown", (e) => { tap = e.isPrimary ? { x: e.clientX, y: e.clientY, t: Date.now() } : null; });
   viewer.canvas.addEventListener("pointerup", (e) => {
     const t = tap; tap = null;
-    if (!t || flying || Math.hypot(e.clientX - t.x, e.clientY - t.y) > 8 || Date.now() - t.t > 400) return;
+    if (!t || flying || Math.hypot(e.clientX - t.x, e.clientY - t.y) > 8 || Date.now() - t.t < 600) return;
     const r = viewer.canvas.getBoundingClientRect();
     const p = scene.pickPosition(new Cesium.Cartesian2(e.clientX - r.left, e.clientY - r.top));
     if (!p) { toast("ここにはピンを立てられません。", 1500); return; }
