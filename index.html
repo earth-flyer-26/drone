@@ -176,7 +176,7 @@
 
 <div id="tilt" class="hud panel">
   <label for="pitch">見下ろす</label>
-  <input id="pitch" type="range" min="-90" max="0" step="1" value="-13">
+  <input id="pitch" type="range" min="-90" max="0" step="1" value="0">
   <span>水平</span>
 </div>
 
@@ -244,7 +244,7 @@
   scene.maximumRenderTimeChange = Infinity;
 
   const D = Cesium.Math.toRadians, R = Cesium.Math.toDegrees;
-  camera.setView({ destination: Cesium.Cartesian3.fromDegrees(135.749321, 34.978070, 218.1), orientation: { heading: D(332.7), pitch: D(-13), roll: 0 } }); // 起点：京都・東寺の境内の南東側から北北西向き
+  camera.setView({ destination: Cesium.Cartesian3.fromDegrees(135.749321, 34.978070, 148.1), orientation: { heading: D(332.7), pitch: D(0), roll: 0 } }); // 起点：京都・東寺の境内の南東側から北北西向き
 
   let tileset = null, reliefOn = false;
   // Google の出典：全文が1行に収まる幅（約640px超）では画面に出し、狭いときだけ「Data attribution」のボタンにまとめる
@@ -970,6 +970,12 @@
 
   // ---- シートの開閉 ----
   function toggle(sheetId) { $(sheetId).hidden = !$(sheetId).hidden; }
+  // 設定シートの外（地図・ボタンなど）に触れたら閉じる。ⓘ・シートの中・通知は対象外。触れた操作はそのまま地図やボタンにも届く
+  document.addEventListener("pointerdown", (e) => {
+    const sh = $("setSheet");
+    if (sh.hidden || e.target.closest("#setSheet, #setBtn, #toast")) return;
+    sh.hidden = true;
+  }, true);
   // 今の視点（経度・緯度・高さ・向き・傾き）。ⓘ を開いたときの値を表示し、コピーできる（起点の設定などに使う）
   let viewText = "";
   function snapViewText() {
