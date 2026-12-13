@@ -204,6 +204,9 @@
   <h2 class="sub">起動時の視点</h2>
   <p>今の視点を、次回からの起動時の視点にします。画面が縦向きか横向きかを分けて保存します。（今は「<b id="startOri">縦向き</b>」の画面です）</p>
   <div class="row"><button id="startSave" type="button">この視点を起動時にする</button><button id="startReset" type="button">初期に戻す</button></div>
+  <h2 class="sub">検索履歴</h2>
+  <p>探した場所を、新しい順に20件まで、この端末に残します。検索欄を空のまま触れると一覧が出ます。</p>
+  <div class="row"><button id="histClear" type="button">検索履歴を消す</button></div>
   <p class="credit">地名検索：© OpenStreetMap contributors（Nominatim、Photon）、Wikipedia 日本語版、国土地理院 地名検索API。住所表示：国土地理院 逆ジオコーダ。</p>
 </div>
 
@@ -911,8 +914,44 @@
   }
 
   const resultsEl = $("results"), goBtn = $("searchForm").querySelector("button");
-  function closeResults() { resultsEl.hidden = true; resultsEl.textContent = ""; }
-  function go(p) { closeResults(); flyToPlace(p.lon, p.lat, p.name, true); toast(p.name + (p.area ? "（" + p.area + "）" : "") + " へ向かいます", 2500); $("q").blur(); }
+  function closeResults() { resultsEl.hidden = true; resultsEl.textContent = ""; histShown = false; }
+
+  // ---- 検索履歴（向かった場所を、この端末の中にだけ保存。押すと再検索せずにその場所へ飛ぶ） ----
+  const HIST_KEY = "droneEarth.history", HIST_MAX = 20;
+  let histShown = false;
+  const readHist = () => { const h = store.get(HIST_KEY, []); return Array.isArray(h) ? h.filter((o) => o && typeof o.name === "string" && Number.isFinite(o.lon) && Number.isFinite(o.lat)) : []; };
+  function addHistory(p) {
+    const h = readHist().filter((o) => !(o.name === p.name && Math.abs(o.lat - p.lat) < 0.003 && Math.abs(o.lon - p.lon) < 0.0035));
+    h.unshift({ name: p.name, area: p.area || "", lon: p.lon, lat: p.lat });
+    store.set(HIST_KEY, h.slice(0, HIST_MAX));
+  }
+  function showHistory() {
+    const h = readHist();
+    if (!h.length || !resultsEl.hidden) return;
+    h.forEach((p) => {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.innerHTML = "<b></b><small></small>";
+      b.querySelector("b").textContent = p.name;
+      b.querySelector("small").textContent = p.area;
+      b.onclick = () => go(p);
+      resultsEl.append(b);
+    });
+    const foot = document.createElement("div");
+    foot.className = "foot";
+    foot.innerHTML = '<span>検索履歴　タップでその場所へ</span><button type="button" aria-label="履歴を閉じる">×</button>';
+    foot.querySelector("button").onclick = closeResults;
+    resultsEl.append(foot);
+    resultsEl.hidden = false;
+    histShown = true;
+  }
+  $("q").addEventListener("focus", () => { if (!$("q").value) showHistory(); });
+  $("q").addEventListener("click", () => { if (!$("q").value) showHistory(); });
+  $("q").addEventListener("input", () => { if ($("q").value) { if (histShown) closeResults(); } else showHistory(); });
+  document.addEventListener("pointerdown", (e) => { if (histShown && !e.target.closest("#results, #q")) closeResults(); }, true);
+  $("histClear").onclick = () => { const n = readHist().length; store.del(HIST_KEY); if (histShown) closeResults(); toast(n ? "検索履歴を消しました（" + n + "件）" : "検索履歴はありません", 2500); };
+
+  function go(p) { closeResults(); addHistory(p); flyToPlace(p.lon, p.lat, p.name, true); toast(p.name + (p.area ? "（" + p.area + "）" : "") + " へ向かいます", 2500); $("q").blur(); }
   $("searchForm").addEventListener("submit", async (e) => {
     e.preventDefault();
     const q = $("q").value.trim();
