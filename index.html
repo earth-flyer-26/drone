@@ -85,10 +85,10 @@
 
   #tilt { left: 50%; transform: translateX(-50%); bottom: calc(44px + env(safe-area-inset-bottom, 0px)); padding: 8px 14px; white-space: nowrap; display: flex; align-items: center; gap: 10px; font-size: 12px; color: var(--muted); }
   #tilt input { width: 140px; accent-color: var(--accent); }
-  /* スマホの横向きは、Google の出典を「Data attribution」にまとめるので、スライダーを下端に置く */
-  @media (pointer: coarse) and (max-height: 500px) and (min-width: 521px) { #tilt { bottom: calc(6px + env(safe-area-inset-bottom, 0px)); } }
+  /* スマホの横向きは、Google の出典を「Data attribution」にまとめるので、スライダーを下端近くに置く。ただし下端から30pxは Android の戻る・ホームのジェスチャー領域に触れて白い帯が出るため、避ける */
+  @media (pointer: coarse) and (max-height: 500px) and (min-width: 521px) { #tilt { bottom: calc(30px + env(safe-area-inset-bottom, 0px)); } }
 
-  .sheet { top: calc(12px + env(safe-area-inset-top, 0px)); right: 64px; width: min(340px, calc(100vw - 76px)); box-sizing: border-box; padding: 14px; background: var(--panel-solid); font-size: 14px; }
+  .sheet { top: calc(12px + env(safe-area-inset-top, 0px)); right: 64px; width: min(340px, calc(100vw - 76px)); box-sizing: border-box; padding: 14px; background: var(--panel-solid); font-size: 14px; max-height: calc(100vh - 24px); max-height: calc(100dvh - 24px - env(safe-area-inset-top, 0px)); overflow-y: auto; overscroll-behavior: contain; }
   .sheet h2 { font-size: 15px; font-weight: 600; margin: 0 0 10px; }
   .sheet p { margin: 6px 0; color: var(--muted); font-size: 13px; line-height: 1.6; }
   .sheet input[type=text], .sheet input[type=password] { width: 100%; box-sizing: border-box; height: 36px; padding: 0 10px; font: inherit; color: var(--fg); background: #1a232b; border: 1px solid var(--line); border-radius: 8px; }
@@ -97,7 +97,6 @@
   .flyrow input { flex: 1; min-width: 0; accent-color: var(--accent); }
   .flyrow b { min-width: 38px; text-align: right; font-weight: 500; color: var(--accent); font-variant-numeric: tabular-nums; }
   .row { display: flex; gap: 8px; margin-top: 10px; }
-  .sheet p.viewdata { color: var(--fg); font-variant-numeric: tabular-nums; user-select: text; -webkit-user-select: text; }
   .sheet p.credit { margin-top: 16px; }
   .row button { height: 36px; padding: 0 12px; }
 
@@ -107,7 +106,7 @@
   #toast { left: 50%; top: 50%; transform: translate(-50%, -50%); padding: 14px 18px; max-width: min(420px, calc(100vw - 48px)); font-size: 14px; line-height: 1.7; text-align: center; }
   #help { left: 12px; top: calc(64px + env(safe-area-inset-top, 0px)); padding: 8px 12px; font-size: 12px; color: var(--muted); line-height: 1.7; }
   @media (max-width: 700px), (pointer: coarse) { #help { display: none; } }
-  @media (max-width: 700px) { .sheet { top: calc(150px + env(safe-area-inset-top, 0px)); } }
+  @media (max-width: 700px) { .sheet { top: calc(150px + env(safe-area-inset-top, 0px)); max-height: calc(100vh - 162px); max-height: calc(100dvh - 162px - env(safe-area-inset-top, 0px)); } }
   @media (max-width: 520px) {
     #addr { bottom: calc(261px + env(safe-area-inset-bottom, 0px)); }
     #stick { width: 112px; height: 112px; left: 16px; }
@@ -200,10 +199,9 @@
   <h2 class="sub">飛ぶ時間</h2>
   <p>検索・現在地へ飛ぶときと、進む・戻るの秒数です。近い場所（約5km未満）は最大10秒です。真下ビューは3秒です。この端末に保存されます。</p>
   <label class="flyrow" for="flySec"><input id="flySec" type="range" min="2" max="30" step="1" value="5"><b id="flySecVal">5 秒</b></label>
-  <h2 class="sub">今の視点のデータ</h2>
-  <p>ⓘ を開いたときの視点です。「コピー」を押して、チャットに貼り付けてください。</p>
-  <p id="viewData" class="viewdata"></p>
-  <div class="row"><button id="viewCopy" type="button">コピー</button></div>
+  <h2 class="sub">起動時の視点</h2>
+  <p>今の視点を、次回からの起動時の視点にします。画面が縦向きか横向きかを分けて保存します。（今は「<b id="startOri">縦向き</b>」の画面です）</p>
+  <div class="row"><button id="startSave" type="button">この視点を起動時にする</button><button id="startReset" type="button">初期に戻す</button></div>
   <p class="credit">地名検索：© OpenStreetMap contributors（Nominatim、Photon）、Wikipedia 日本語版、国土地理院 地名検索API。住所表示：国土地理院 逆ジオコーダ。</p>
 </div>
 
@@ -244,7 +242,16 @@
   scene.maximumRenderTimeChange = Infinity;
 
   const D = Cesium.Math.toRadians, R = Cesium.Math.toDegrees;
-  camera.setView({ destination: Cesium.Cartesian3.fromDegrees(135.749321, 34.978070, 148.1), orientation: { heading: D(332.7), pitch: D(0), roll: 0 } }); // 起点：京都・東寺の境内の南東側から北北西向き
+  // 起点：京都・東寺の境内の南東側から北北西向き。Cesium の視野角は画面の長い辺に対して決まり、縦と横で見え方が変わるため、縦用・横用の2つを持ち、起動時の画面の向きで選ぶ
+  const START_PORTRAIT = { lon: 135.749321, lat: 34.978070, h: 148.1, heading: 332.7, pitch: 0 };
+  const START_LANDSCAPE = { lon: 135.749321, lat: 34.978070, h: 148.1, heading: 332.7, pitch: 0 };   // 横向きの既定値
+  // ⓘ の「この視点を起動時にする」で保存した視点（この端末の中。縦用・横用）があれば、既定値より優先する
+  const START_KEYS = { port: "droneEarth.startPort", land: "droneEarth.startLand" };
+  const isLand = () => innerWidth > innerHeight;
+  const validStart = (v) => v && ["lon", "lat", "h", "heading", "pitch"].every((k) => Number.isFinite(v[k]));
+  const START = (() => { const v = store.get(isLand() ? START_KEYS.land : START_KEYS.port, null); return validStart(v) ? v : (isLand() ? START_LANDSCAPE : START_PORTRAIT); })();
+  camera.setView({ destination: Cesium.Cartesian3.fromDegrees(START.lon, START.lat, START.h), orientation: { heading: D(START.heading), pitch: D(START.pitch), roll: 0 } });
+  $("pitch").value = Math.round(START.pitch);
 
   let tileset = null, reliefOn = false;
   // Google の出典：全文が1行に収まる幅（約640px超）では画面に出し、狭いときだけ「Data attribution」のボタンにまとめる
@@ -976,23 +983,18 @@
     if (sh.hidden || e.target.closest("#setSheet, #setBtn, #toast")) return;
     sh.hidden = true;
   }, true);
-  // 今の視点（経度・緯度・高さ・向き・傾き）。ⓘ を開いたときの値を表示し、コピーできる（起点の設定などに使う）
-  let viewText = "";
-  function snapViewText() {
+  // 今の視点を、起動時の視点（縦用・横用）として保存する／初期に戻す
+  const oriName = () => isLand() ? "横向き" : "縦向き";
+  const startKey = () => isLand() ? START_KEYS.land : START_KEYS.port;
+  function showOri() { $("startOri").textContent = oriName(); }
+  $("startSave").onclick = () => {
     const c = camera.positionCartographic;
-    const hd = D(((Math.round(R(camera.heading) * 10) / 10) % 360 + 360) % 360);   // 360.0° ではなく 0.0° と表示する
-    viewText = "経度 " + R(c.longitude).toFixed(6) + "　緯度 " + R(c.latitude).toFixed(6) + "　高さ " + c.height.toFixed(1) + " m　向き " + R(hd).toFixed(1) + "°　傾き " + R(camera.pitch).toFixed(1) + "°";
-    $("viewData").textContent = viewText;
-  }
-  $("viewCopy").onclick = async () => {
-    try { await navigator.clipboard.writeText(viewText); toast("コピーしました", 1200); }
-    catch (_) {
-      const r = document.createRange(); r.selectNodeContents($("viewData"));
-      const sel = getSelection(); sel.removeAllRanges(); sel.addRange(r);
-      toast("自動でコピーできません。選択された文字を長押ししてコピーしてください。", 3000);
-    }
+    store.set(startKey(), { lon: R(c.longitude), lat: R(c.latitude), h: c.height, heading: R(Cesium.Math.zeroToTwoPi(camera.heading)), pitch: R(camera.pitch) });
+    toast(oriName() + "の起動時の視点にしました", 1800);
   };
-  $("setBtn").onclick = () => { $("keyInput").value = ""; snapViewText(); toggle("setSheet"); };
+  $("startReset").onclick = () => { store.del(startKey()); toast(oriName() + "の起動時の視点を初期に戻しました", 1800); };
+  addEventListener("resize", showOri);
+  $("setBtn").onclick = () => { $("keyInput").value = ""; showOri(); toggle("setSheet"); };
   $("keySave").onclick = () => {
     const v = $("keyInput").value.trim();
     if (!v) { $("keyInput").placeholder = "キーを貼り付けてください"; return; }
@@ -1001,7 +1003,7 @@
   $("keyClear").onclick = () => { store.del(KEY); $("setSheet").hidden = true; loadTiles(); };
 
   loadTiles();
-  if (!store.get(KEY, "")) { snapViewText(); $("setSheet").hidden = false; }
+  if (!store.get(KEY, "")) { showOri(); $("setSheet").hidden = false; }
 })();
 </script>
 </body>
