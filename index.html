@@ -249,9 +249,23 @@
   const START_KEYS = { port: "droneEarth.startPort", land: "droneEarth.startLand" };
   const isLand = () => innerWidth > innerHeight;
   const validStart = (v) => v && ["lon", "lat", "h", "heading", "pitch"].every((k) => Number.isFinite(v[k]));
-  const START = (() => { const v = store.get(isLand() ? START_KEYS.land : START_KEYS.port, null); return validStart(v) ? v : (isLand() ? START_LANDSCAPE : START_PORTRAIT); })();
-  camera.setView({ destination: Cesium.Cartesian3.fromDegrees(START.lon, START.lat, START.h), orientation: { heading: D(START.heading), pitch: D(START.pitch), roll: 0 } });
-  $("pitch").value = Math.round(START.pitch);
+  const pickStart = (land) => { const v = store.get(land ? START_KEYS.land : START_KEYS.port, null); return validStart(v) ? v : (land ? START_LANDSCAPE : START_PORTRAIT); };
+  let startPose = null, startWasLand = isLand();   // 起動時（または最後に適用した起動時の視点）のカメラの姿勢
+  function applyStart(S) {
+    camera.setView({ destination: Cesium.Cartesian3.fromDegrees(S.lon, S.lat, S.h), orientation: { heading: D(S.heading), pitch: D(S.pitch), roll: 0 } });
+    $("pitch").value = Math.round(S.pitch);
+    startPose = { pos: camera.positionWC.clone(), heading: camera.heading, pitch: camera.pitch };
+    scene.requestRender();
+  }
+  applyStart(pickStart(isLand()));
+  // 起動してから一度も動かしていない間だけ、画面の縦横が変わったら、もう一方の向きの起動時の視点に切り替える（飛んだ先などは動かさない）
+  addEventListener("resize", () => {
+    if (isLand() === startWasLand) return;
+    startWasLand = isLand();
+    const same = startPose && Cesium.Cartesian3.distance(camera.positionWC, startPose.pos) < 0.5
+      && Math.abs(Cesium.Math.negativePiToPi(camera.heading - startPose.heading)) < 0.002 && Math.abs(camera.pitch - startPose.pitch) < 0.002;
+    if (same) applyStart(pickStart(isLand()));
+  });
 
   let tileset = null, reliefOn = false;
   // Google の出典：全文が1行に収まる幅（約640px超）では画面に出し、狭いときだけ「Data attribution」のボタンにまとめる
