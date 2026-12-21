@@ -147,7 +147,7 @@
       </svg>
     </button>
     <div id="gauges" class="panel" aria-live="off">
-      高度 <b id="gAlt">---</b> m<br>
+      <span id="gAltLabel">高度</span> <b id="gAlt">---</b> m<br>
       傾き <b id="gPitch">---</b>°
       <span id="gAglRow"><br>対地 <b id="gAgl">---</b> m</span>
     </div>
@@ -208,8 +208,8 @@
   <p>探した場所を、新しい順に20件まで、この端末に残します。検索欄を空のまま触れると一覧が出ます。</p>
   <div class="row"><button id="histClear" type="button">検索履歴を消す</button></div>
   <h2 class="sub">高さの見方</h2>
-  <p><b>高度</b>は、地図の基準（地球を滑らかな楕円体に見立てた面）からの高さです。国土地理院地図などの<b>標高（海抜）</b>は、平均海面からの高さで、同じ場所でも、場所によって約30 m前後、高度のほうが大きく出ます。</p>
-  <p><b>対地</b>は、真下の地面からの高さです。起伏モード・地図モードでは国土地理院の標高データから、Google の3D地図では地図そのものから測るため、数mから十数mの誤差が出ることがあります。</p>
+  <p><b>海抜</b>は、平均海面からの高さで、山の標高や国土地理院地図の標高と同じ基準です（日本の範囲内）。計算で求めているため、数mのずれが出ることがあります。日本の外では、<b>高度</b>（地図の基準＝地球を滑らかな楕円体に見立てた面からの高さ）を表示します。同じ場所では、高度のほうが海抜より、日本国内で約25〜45 m大きくなります。</p>
+  <p><b>対地</b>は、真下の地面からの高さです。起伏モード・地図モードでは国土地理院の標高データ（5mメッシュ。ない地域は10mメッシュ）から、Google の3D地図では地図そのものから測るため、数mから十数mの誤差が出ることがあります。</p>
   <p class="credit">地名検索：© OpenStreetMap contributors（Nominatim、Photon）、Wikipedia 日本語版、国土地理院 地名検索API。住所表示：国土地理院 逆ジオコーダ。</p>
 </div>
 
@@ -428,7 +428,7 @@
   async function groundAt(lon, lat) {
     const c = Cesium.Cartographic.fromDegrees(lon, lat);
     let h = reliefOn && scene.globe ? scene.globe.getHeight(c) : tileset && tileset.show && scene.sampleHeightSupported ? scene.sampleHeight(c) : undefined;
-    if (h === undefined) { const e = await elevation(lon, lat); h = e === null ? undefined : e + GEOID; }
+    if (h === undefined) { const e = await elevation(lon, lat); h = e === null ? undefined : e + geoidAt(lon, lat); }
     return h;
   }
   function stopOrbit() {
@@ -531,23 +531,56 @@
 
   // ---- 起伏モード（国土地理院の標高データで地形を立体にし、色別標高図と陰影起伏図を重ねる。日本国内のみ） ----
   // 標高タイル（PNG）の1画素 = R*65536 + G*256 + B（0.01m 単位）。2^23 はデータなし（海など）
-  // 国土地理院の標高は海面からの高さなので、地図の基準（楕円体）に合わせるため、日本付近のおおよその差 37m を足す
-  const GEOID = 37, DEM_MAX = 14, demCache = new Map();
-  function demTile(z, x, y) {
-    const k = z + "/" + x + "/" + y;
+  // 国土地理院の標高は海面からの高さ（海抜）。地図の基準（楕円体）に合わせるため、ジオイド高（海面と楕円体の差）を足す。ジオイド高は場所によって約25〜45m違う
+  // ジオイド高の表：国土地理院のジオイド計算（https://vldb.gsi.go.jp/sokuchi/surveycalc/geoid/calcgh/）で取った1度刻みの値。北緯24〜46度（23行）×東経122〜146度（25列）、0.1m単位。間は直線補間する（実測30地点との差は、最大2.9m・平均0.8m）
+  const GEOID_TBL = [
+    149,180,212,237,282,254,293,331,357,372,377,378,373,386,395,425,444,461,466,480,445,350,286,363,373,
+    205,226,257,280,271,260,245,294,335,370,348,356,373,375,400,417,437,450,464,471,426,334,379,391,363,
+    202,231,263,282,293,292,286,256,287,344,359,368,365,382,398,409,427,438,451,439,394,361,401,383,366,
+    183,214,246,279,302,318,328,262,246,297,337,351,355,372,389,405,420,429,444,425,466,342,333,362,346,
+    169,199,230,262,296,311,318,301,253,264,337,353,352,370,384,401,413,430,441,402,501,330,306,330,332,
+    153,188,215,242,275,299,306,306,271,248,288,332,361,364,381,395,405,428,429,366,371,236,307,321,306,
+    143,177,208,234,258,292,306,311,306,259,273,321,347,361,376,386,397,426,422,347,254,233,303,303,285,
+    143,170,196,220,248,277,298,312,317,296,270,297,331,356,371,380,391,426,423,353,197,245,292,286,267,
+    129,163,188,213,240,268,296,304,323,316,262,316,322,332,354,371,386,417,416,331,162,248,286,283,262,
+    124,158,182,213,239,264,284,311,326,333,313,350,354,347,345,358,375,410,435,339,143,240,277,275,256,
+    117,152,184,212,236,262,284,299,315,326,323,348,381,373,408,366,381,406,402,255,109,230,269,261,252,
+    111,143,175,206,228,258,282,295,302,315,332,359,367,372,375,386,418,406,351,230,132,210,245,246,228,
+    110,135,164,195,224,246,276,296,277,285,305,338,341,353,369,409,431,426,395,317,199,171,227,237,228,
+    105,137,162,191,211,238,266,294,272,279,294,320,319,333,353,379,404,433,431,391,290,173,190,232,228,
+    99,129,158,185,210,235,262,258,262,279,286,292,318,310,328,363,358,383,418,419,361,249,172,219,232,
+    100,130,156,181,210,241,247,235,254,255,265,281,307,307,318,331,348,371,398,417,389,253,158,204,228,
+    93,123,150,181,205,241,237,235,234,243,255,266,296,305,316,321,330,348,380,409,378,242,152,176,214,
+    74,112,153,182,202,241,259,269,238,232,242,253,264,276,290,301,309,324,353,364,296,176,118,117,168,
+    72,101,139,174,201,226,259,262,247,230,234,243,256,265,276,286,295,306,342,333,229,213,152,122,94,
+    64,92,120,153,179,200,226,237,246,256,266,269,286,271,264,273,283,292,315,338,307,303,296,294,210,
+    53,81,106,135,162,182,213,224,240,247,255,267,276,283,279,270,278,277,301,309,316,321,312,315,313,
+    52,69,92,119,142,164,186,212,224,236,240,248,259,285,296,274,260,270,287,296,286,284,282,260,255,
+    47,66,81,106,128,149,170,187,207,223,230,235,241,255,279,288,268,250,259,267,266,261,250,233,231,
+  ];
+  function geoidAt(lon, lat) {
+    const la = Math.min(Math.max(lat, 24), 46 - 1e-9), lo = Math.min(Math.max(lon, 122), 146 - 1e-9);
+    const a = Math.floor(la) - 24, b = Math.floor(lo) - 122, fa = la - Math.floor(la), fb = lo - Math.floor(lo);
+    const t = (r, c) => GEOID_TBL[r * 25 + c];
+    return ((t(a, b) * (1 - fb) + t(a, b + 1) * fb) * (1 - fa) + (t(a + 1, b) * (1 - fb) + t(a + 1, b + 1) * fb) * fa) / 10;
+  }
+  // 標高タイルは、10mメッシュ（dem_png、14段階まで）と5mメッシュ（dem5a_png、15段階。ない地域・欠けた画素は10mメッシュで補う）
+  const DEM_MAX = 14, DEM5_Z = 15, demCache = new Map();
+  function demTile(src, z, x, y) {
+    const k = src + "/" + z + "/" + x + "/" + y;
     if (!demCache.has(k)) {
-      if (demCache.size > 300) demCache.delete(demCache.keys().next().value);   // 古いものから捨てる
-      demCache.set(k, fetch("https://cyberjapandata.gsi.go.jp/xyz/dem_png/" + k + ".png")
+      if (demCache.size > 200) demCache.delete(demCache.keys().next().value);   // 古いものから捨てる
+      demCache.set(k, fetch("https://cyberjapandata.gsi.go.jp/xyz/" + k + ".png")
         .then((r) => r.ok ? r.blob() : null)
         .then((b) => b && createImageBitmap(b))
         .then((img) => {
           if (!img) return null;   // 日本の外などデータのない所
           const cv = document.createElement("canvas"); cv.width = cv.height = 256;
           const cx = cv.getContext("2d", { willReadFrequently: true }); cx.drawImage(img, 0, 0);
-          const d = cx.getImageData(0, 0, 256, 256).data, h = new Float32Array(65536);
+          const d = cx.getImageData(0, 0, 256, 256).data, h = new Float32Array(65536), none = src === "dem5a_png" ? NaN : 0;   // 5mメッシュの欠けは NaN（あとで10mメッシュで補う）
           for (let i = 0; i < 65536; i++) {
             const v = d[i * 4] * 65536 + d[i * 4 + 1] * 256 + d[i * 4 + 2];
-            h[i] = v === 8388608 ? 0 : (v < 8388608 ? v : v - 16777216) * 0.01;
+            h[i] = v === 8388608 ? none : (v < 8388608 ? v : v - 16777216) * 0.01;
           }
           return h;
         })
@@ -556,22 +589,35 @@
     return demCache.get(k);
   }
   const N = 65;   // 1枚の地形を 65×65 点で作る
+  // 標高タイル t（{ h, sc, px, py }）から、地形タイル(x, y)の i, j 番目の点の標高を、周りの4画素から割り出す（なめらかにするため）。欠けていれば NaN
+  function demAt(t, x, y, i, j) {
+    const step = 256 / t.sc / (N - 1);
+    const fx = Math.min((x - t.px * t.sc) / t.sc * 256 + i * step, 255), fy = Math.min((y - t.py * t.sc) / t.sc * 256 + j * step, 255);
+    const x0 = Math.floor(fx), y0 = Math.floor(fy), x1 = Math.min(x0 + 1, 255), y1 = Math.min(y0 + 1, 255), ax = fx - x0, ay = fy - y0, h = t.h;
+    const top = h[y0 * 256 + x0] * (1 - ax) + h[y0 * 256 + x1] * ax, bot = h[y1 * 256 + x0] * (1 - ax) + h[y1 * 256 + x1] * ax;
+    return top * (1 - ay) + bot * ay;
+  }
   const terrain = new Cesium.CustomHeightmapTerrainProvider({
     width: N, height: N, tilingScheme: new Cesium.WebMercatorTilingScheme(), credit: "国土地理院",
     callback: async (x, y, z) => {
       const out = new Float32Array(N * N);
       if (z < 1) return out;
-      // 14段階より細かい所は、14段階のデータを引き伸ばして使う
-      const zz = Math.min(z, DEM_MAX), sc = 2 ** (z - zz), px = Math.floor(x / sc), py = Math.floor(y / sc);
-      const h = await demTile(zz, px, py);
-      if (!h) return out;
-      const ox = (x - px * sc) / sc * 256, oy = (y - py * sc) / sc * 256, step = 256 / sc / (N - 1);
-      for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) {
-        // なめらかにするため、周りの4画素から割り出す
-        const fx = Math.min(ox + i * step, 255), fy = Math.min(oy + j * step, 255);
-        const x0 = Math.floor(fx), y0 = Math.floor(fy), x1 = Math.min(x0 + 1, 255), y1 = Math.min(y0 + 1, 255), ax = fx - x0, ay = fy - y0;
-        const top = h[y0 * 256 + x0] * (1 - ax) + h[y0 * 256 + x1] * ax, bot = h[y1 * 256 + x0] * (1 - ax) + h[y1 * 256 + x1] * ax;
-        out[j * N + i] = top * (1 - ay) + bot * ay + GEOID;
+      // 標高タイルより細かい所は、そのデータを引き伸ばして使う（10mメッシュは14段階、5mメッシュは15段階まで）
+      const tile = async (src, zmax) => {
+        const zz = Math.min(z, zmax), sc = 2 ** (z - zz), px = Math.floor(x / sc), py = Math.floor(y / sc), h = await demTile(src, zz, px, py);
+        return h && { h, sc, px, py };
+      };
+      const [t5, t10] = await Promise.all([z >= DEM5_Z ? tile("dem5a_png", DEM5_Z) : null, tile("dem_png", DEM_MAX)]);
+      if (!t5 && !t10) return out;
+      const n2 = 2 ** z;
+      for (let j = 0; j < N; j++) {
+        const lat = Math.atan(Math.sinh(Math.PI * (1 - 2 * (y + j / (N - 1)) / n2))) * 180 / Math.PI;
+        for (let i = 0; i < N; i++) {
+          const lon = (x + i / (N - 1)) / n2 * 360 - 180;
+          let e = t5 ? demAt(t5, x, y, i, j) : NaN;
+          if (!(e === e)) e = t10 ? demAt(t10, x, y, i, j) : 0;
+          out[j * N + i] = e + geoidAt(lon, lat);
+        }
       }
       return out;
     }
@@ -664,7 +710,10 @@
   // 計器
   setInterval(() => {
     const c = camera.positionCartographic;
-    $("gAlt").textContent = Math.round(c.height).toLocaleString();
+    // 日本の範囲（北緯24〜46度・東経122〜146度）では「海抜」（楕円体高 − ジオイド高）、外では「高度」（楕円体高）
+    const lat = R(c.latitude), lon = R(c.longitude), jp = lat >= 24 && lat <= 46 && lon >= 122 && lon <= 146;
+    $("gAltLabel").textContent = jp ? "海抜" : "高度";
+    $("gAlt").textContent = Math.round(jp ? c.height - geoidAt(lon, lat) : c.height).toLocaleString();
     $("gPitch").textContent = Math.round(R(camera.pitch));
     if (!follow) measureGround();   // 高さ維持中は0.1秒おきに測っているので、オフのときだけここで測る
     $("gAgl").textContent = groundH === undefined ? "---" : Math.round(c.height - groundH).toLocaleString();
@@ -785,8 +834,8 @@
     const done = finish;
     // 目的地と、そこを眺める位置（少し南）の地面のうち高い方から 450m 上へ。山の中に入らないようにする
     const [a, b] = await Promise.all([elevation(lon, lat), elevation(lon, lat - 0.0045)]);
-    const ground = a === null && b === null ? 0 : Math.max(a ?? -Infinity, b ?? -Infinity) + GEOID;
-    setPin(lon, lat, name, a === null ? undefined : a + GEOID);
+    const ground = a === null && b === null ? 0 : Math.max(a ?? -Infinity, b ?? -Infinity) + geoidAt(lon, lat);
+    setPin(lon, lat, name, a === null ? undefined : a + geoidAt(lon, lat));
     const destination = Cesium.Cartesian3.fromDegrees(lon, lat - 0.0045, ground + 450);
     // 500m以上離れているとき：①その場で目的地の方へ向く ②向きを保って飛ぶ ③着いたら北を向く。近いときは、従来どおり飛びながら北へ
     const cp = camera.positionCartographic, east = (lon - R(cp.longitude)) * Math.cos(cp.latitude), north = lat - 0.0045 - R(cp.latitude);
