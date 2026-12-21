@@ -1095,10 +1095,13 @@
   // 先読みの秒数：4秒、または500m先（遅いときは長く先を見て、振れを抑える）の長い方
   function rtLook(v) { return v > 0 ? Math.max(4, 500 / v) : 4; }
   // 向きを目標へ少しずつ寄せる（k は 0〜1。近い回り方で）
-  function rtTurn(h, target, k) {
+  // maxStep（ラジアン）を渡すと、1回に回る角度の上限になる（大きく向きを変えるときも、一気に回らない）
+  function rtTurn(h, target, k, maxStep) {
     let d = (target - h) % (2 * Math.PI);
     if (d > Math.PI) d -= 2 * Math.PI; else if (d < -Math.PI) d += 2 * Math.PI;
-    return h + d * k;
+    let s = d * k;
+    if (maxStep > 0 && Math.abs(s) > maxStep) s = Math.sign(s) * maxStep;
+    return h + s;
   }
   // 地面の高さ：今の真下と0.7秒先のうち高い方。測れなければ直前の値
   function rtGround(a, b, prev) {
@@ -1192,7 +1195,7 @@
     rtClearEnts();
     const s = rtPts.length > RT_SMALL_OVER ? 0.72 : 1;   // 50点を超えたら少し小さく
     rtPts.forEach((p, i) => rtEnts.push(viewer.entities.add({
-      position: rtPos3(p),
+      position: rtPos3(p), show: !rt,   // 飛行中はピンを隠す（rtUi が切り替える）
       billboard: { image: rtImg(i + 1), width: 34 * s, height: 46 * s, verticalOrigin: Cesium.VerticalOrigin.BOTTOM, eyeOffset: new Cesium.Cartesian3(0, 0, -40) }   // 山や建物の陰のピンは見えない（奥行きを照合する）。奥行きの判定だけカメラ側へ40m寄せ、足元の斜面にピンが食い込んで欠けるのを防ぐ（画面上の位置は変わらない）
     })));
     scene.requestRender();
@@ -1258,6 +1261,8 @@
   // 画面の表示を、今の状態に合わせる
   function rtUi() {
     const n = rtPts.length;
+    rtEnts.forEach((e) => { e.show = !rt; });   // 飛行中はピンを隠す（欠け・浮き・動きが目立つため）。止まる・飛び終えると、また表示する
+    scene.requestRender();
     $("rtCount").textContent = "点 " + n + "／" + RT_MAX;
     $("rtAglVal").textContent = rtAgl + " m"; $("rtSecVal").textContent = rtTime(rtSec);
     $("rtAimVal").textContent = RT_AIM_NAME[rtAim]; $("rtAimNote").textContent = RT_AIM_NOTE[rtAim];
@@ -1440,6 +1445,7 @@
     me.ready = true;
     toast("ルートを飛びます（全体で約 " + rtTime(me.tot) + "）。触れると止まります。", 2000);
   }
+  const RT_TURN_MAX = 40 * Math.PI / 180;   // 向きを回す速さの上限（毎秒40°）
   function stepRoute(dt) {
     const r = rt;
     r.t = Math.min(r.t + dt, r.tot);
@@ -1455,11 +1461,11 @@
     // 向き：進行方向（接線）に追従／なめらか（少し先の位置の方を、ゆっくり向く）／固定（飛び始めのまま）
     if (rtAim === "follow") {
       const hd = rtHeading(r.P, u);
-      if (hd !== null) r.hd = rtTurn(r.hd, hd, Math.min(1, dt * 2.5));
+      if (hd !== null) r.hd = rtTurn(r.hd, hd, Math.min(1, dt * 2.5), dt * RT_TURN_MAX);
     } else if (rtAim === "smooth") {
       const ua = U(Math.min(r.t + rtLook(r.Tc > 0 ? r.tbl.L / r.Tc : 0), r.tot)), xa2 = rtPos(r.P, ua);
       const hd = rtAimHeading(xy, xa2) ?? rtHeading(r.P, u);
-      if (hd !== null) r.hd = rtTurn(r.hd, hd, Math.min(1, dt * 1.5));
+      if (hd !== null) r.hd = rtTurn(r.hd, hd, Math.min(1, dt * 1.5), dt * RT_TURN_MAX);
     }
     const h = rtClimb(camera.positionCartographic.height, r.g + r.agl, dt);
     camera.setView({ destination: Cesium.Cartesian3.fromDegrees(ll[0], ll[1], h), orientation: { heading: r.hd, pitch: r.pitch, roll: 0 } });
