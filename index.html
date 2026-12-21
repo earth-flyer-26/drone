@@ -714,6 +714,7 @@
     const lat = R(c.latitude), lon = R(c.longitude), jp = lat >= 24 && lat <= 46 && lon >= 122 && lon <= 146;
     $("gAltLabel").textContent = jp ? "海抜" : "高度";
     $("gAlt").textContent = Math.round(jp ? c.height - geoidAt(lon, lat) : c.height).toLocaleString();
+    setTrailBtns();   // 手で動かしたあとに「戻る」を押せる状態にする
     $("gPitch").textContent = Math.round(R(camera.pitch));
     if (!follow) measureGround();   // 高さ維持中は0.1秒おきに測っているので、オフのときだけここで測る
     $("gAgl").textContent = groundH === undefined ? "---" : Math.round(c.height - groundH).toLocaleString();
@@ -763,7 +764,14 @@
   const trail = [];
   let trailAt = -1;
   const backBtn = $("backBtn"), fwdBtn = $("fwdBtn");
-  function setTrailBtns() { backBtn.disabled = trailAt <= 0; fwdBtn.disabled = trailAt >= trail.length - 1; }
+  // 着いた所（履歴の今の項目）から、手で動かしたか：20m以上動いた、または向き・傾きが2度以上変わった
+  function movedHere() {
+    if (trailAt < 0 || !trail[trailAt].view) return false;
+    const a = trail[trailAt].view;
+    return Cesium.Cartesian3.distance(camera.positionWC, a.destination) > 20
+      || Math.abs(Cesium.Math.negativePiToPi(camera.heading - a.heading)) > D(2) || Math.abs(camera.pitch - a.pitch) > D(2);
+  }
+  function setTrailBtns() { backBtn.disabled = !(trailAt > 0 || (trailAt === 0 && movedHere())); fwdBtn.disabled = trailAt >= trail.length - 1; }
   const snapView = () => ({
     view: { destination: Cesium.Cartesian3.clone(camera.positionWC), heading: camera.heading, pitch: camera.pitch },
     pin: pinAt ? { ...pinAt } : null, place: lastPlace ? { ...lastPlace } : null
@@ -772,15 +780,21 @@
   function trailDepart() {
     const dep = snapView();
     if (trailAt < 0) { trail.push(dep); trailAt = 0; }
+    else if (movedHere()) { trail.length = trailAt + 1; trail.push(dep); trailAt++; }   // 手で動かしたあとから飛ぶときは、着いた所を残し、今の位置も一つの地点にする
     else { trail.length = trailAt + 1; trail[trailAt] = dep; }
     const entry = {};
     trail.push(entry); trailAt++;
-    if (trail.length > TRAIL_MAX) { trail.shift(); trailAt--; }
+    while (trail.length > TRAIL_MAX) { trail.shift(); trailAt--; }
     setTrailBtns();
     return entry;
   }
   function trailGo(delta) {
     if (flying) return;
+    if (movedHere()) {   // 手で動かしたあと：今の位置も一つの地点として挟む（戻ると、直前に着いた所へ戻る）
+      trail.splice(trailAt + 1, 0, snapView());
+      trailAt++;
+      while (trail.length > TRAIL_MAX) { trail.shift(); trailAt--; }
+    }
     const to = trailAt + delta;
     if (to < 0 || to >= trail.length || !trail[to].view) return;
     stopOrbit();
@@ -1100,8 +1114,15 @@
     toast(oriName() + "の起動時の視点にしました", 1800);
   };
   $("startReset").onclick = () => { store.del(startKey()); toast(oriName() + "の起動時の視点を初期に戻しました", 1800); };
-  addEventListener("resize", showOri);
-  $("setBtn").onclick = () => { $("keyInput").value = ""; showOri(); toggle("setSheet"); };
+  // ⓘの設定シートは、上段のボタン・コンパス・高度ボックスの下に出す（重ならないように、実際の位置から決める）
+  function placeSheet() {
+    const sh = $("setSheet"); if (sh.hidden) return;
+    const top = Math.ceil($("top").getBoundingClientRect().bottom + 8);
+    sh.style.top = top + "px";
+    sh.style.maxHeight = "calc(100dvh - " + (top + 12) + "px)";
+  }
+  addEventListener("resize", () => { showOri(); placeSheet(); });
+  $("setBtn").onclick = () => { $("keyInput").value = ""; showOri(); toggle("setSheet"); placeSheet(); };
   $("keySave").onclick = () => {
     const v = $("keyInput").value.trim();
     if (!v) { $("keyInput").placeholder = "キーを貼り付けてください"; return; }
@@ -1110,7 +1131,7 @@
   $("keyClear").onclick = () => { store.del(KEY); $("setSheet").hidden = true; loadTiles(); };
 
   loadTiles();
-  if (!store.get(KEY, "")) { showOri(); $("setSheet").hidden = false; }
+  if (!store.get(KEY, "")) { showOri(); $("setSheet").hidden = false; placeSheet(); }
 })();
 </script>
 </body>
