@@ -120,6 +120,8 @@
   .rpanel input[type=range] { width: 100%; margin: 4px 0 0; accent-color: var(--accent); }
   #rtTotal, #rtSpeed { margin-top: 6px; font-size: 12px; color: var(--muted); line-height: 1.6; }
   #rtSpeed:empty { display: none; }
+  #rtSetBtn { width: 100%; height: 34px; margin-top: 10px; text-align: left; padding: 0 10px; font-size: 13px; }
+  #rtHelpBtn { flex: none; width: 32px; height: 32px; padding: 0; border-radius: 50%; font-size: 14px; }
   #rtListBtn { width: 100%; height: 34px; margin-top: 10px; text-align: left; padding: 0 10px; font-size: 13px; }
   #rtText { width: 100%; box-sizing: border-box; height: 150px; margin-top: 8px; padding: 8px; font: 13px/1.5 var(--mono); color: var(--fg); background: #1a232b; border: 1px solid var(--line); border-radius: 8px; resize: vertical; white-space: pre; overflow: auto; }
   .rlh { display: flex; align-items: center; justify-content: space-between; gap: 6px; margin-top: 8px; font-size: 11px; color: var(--muted); }
@@ -251,11 +253,15 @@
 </div>
 
 <div id="routePanel" class="hud panel rpanel" hidden>
-  <div class="rhead"><h2>ルート</h2><span id="rtCount">点 0／200</span><button id="rtClose" type="button" aria-label="ルートを閉じる">×</button></div>
+  <div class="rhead"><h2>ルート</h2><span id="rtCount">点 0／200</span><button id="rtHelpBtn" type="button" aria-label="使い方を表示" aria-expanded="false">？</button><button id="rtClose" type="button" aria-label="ルートを閉じる">×</button></div>
   <div class="rbtns"><button id="rtPlay" type="button">▶ 再生</button><button id="rtPop" type="button">1つ戻す</button><button id="rtClear" type="button">全部消す</button></div>
   <div class="rbtns" id="rtRestartRow" hidden><button id="rtRestart" type="button">最初から</button></div>
-  <p class="hint">地図を長押し（パソコンはダブルクリック）すると、赤い番号の点が増えます。</p>
-  <p class="hint">番号の点を軽くタップすると、その点が消えます。</p>
+  <div id="rtHelp" hidden>
+    <p>地図を長押し（パソコンはダブルクリック）すると、赤い番号の点が増えます。</p>
+    <p>番号の点を軽くタップすると、その点が消えます。</p>
+  </div>
+  <button id="rtSetBtn" type="button" aria-expanded="false">▸ 設定（高さ・時間・向き）</button>
+  <div id="rtSet" hidden>
   <div class="rlab"><span>飛ぶ高さ（地面から）</span><b id="rtAglVal">150 m</b></div>
   <input id="rtAgl" type="range" min="20" max="1000" step="10" value="150" aria-label="飛ぶ高さ（地面から）">
   <div class="rlab"><span>コース全体の時間</span><b id="rtSecVal">1 分</b></div>
@@ -265,6 +271,7 @@
   <div class="rlab"><span>向き</span><b id="rtAimVal"></b></div>
   <div class="rbtns rseg" id="rtAim"><button type="button" data-m="follow">進行方向</button><button type="button" data-m="smooth">なめらか</button><button type="button" data-m="fixed">固定</button></div>
   <p class="hint" id="rtAimNote"></p>
+  </div>
   <button id="rtListBtn" type="button" aria-expanded="false">▸ 座標の一覧</button>
   <div id="rtList" hidden>
     <div class="rlh"><span>番号と座標（緯度, 経度）</span><button id="rtAddHead" type="button">先頭に追加</button></div>
@@ -1294,6 +1301,20 @@
   }
   $("rtPop").onclick = () => { if (rtBusy() || !rtPts.length) return; rtPts.pop(); rtChanged(); };
   $("rtClear").onclick = () => { if (rtBusy() || !rtPts.length) return; rtPts.length = 0; rtChanged(); toast("点を全部消しました。", 1000); };
+  // 設定・使い方の開閉（初期は閉じて、パネルを小さくしておく）
+  $("rtSetBtn").onclick = () => {
+    const open = $("rtSet").hidden;
+    $("rtSet").hidden = !open;
+    $("rtSetBtn").textContent = (open ? "▾" : "▸") + " 設定（高さ・時間・向き）";
+    $("rtSetBtn").setAttribute("aria-expanded", open);
+    placeRoute();
+  };
+  $("rtHelpBtn").onclick = () => {
+    const open = $("rtHelp").hidden;
+    $("rtHelp").hidden = !open;
+    $("rtHelpBtn").setAttribute("aria-expanded", open);
+    placeRoute();
+  };
   // 座標の一覧
   $("rtListBtn").onclick = () => {
     const open = $("rtList").hidden;
@@ -1448,7 +1469,8 @@
     if (rtPanel.hidden) return;
     const top = Math.ceil($("top").getBoundingClientRect().bottom + 8);
     rtPanel.style.top = top + "px";
-    rtPanel.style.maxHeight = "calc(100dvh - " + (top + 12) + "px)";
+    // スマホ（狭い画面）では、地図に点を打てるよう、画面の約45%までにする。超える分はパネルの中でスクロール
+    rtPanel.style.maxHeight = innerWidth <= 700 ? "min(45dvh, calc(100dvh - " + (top + 12) + "px))" : "calc(100dvh - " + (top + 12) + "px)";
   }
   function openRoute() {
     routeMode = true;
