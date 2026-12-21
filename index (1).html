@@ -25,7 +25,7 @@
   html, body { height: 100%; margin: 0; overflow: hidden; background: #000; color: var(--fg); font-family: var(--font); }
   /* 長押しで文字が選択され、スマホの選択メニューが出るのを防ぐ（入力欄は除く） */
   body { user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
-  input { user-select: text; -webkit-user-select: text; }
+  input, textarea { user-select: text; -webkit-user-select: text; }
   img { -webkit-user-drag: none; }
   #map { position: absolute; inset: 0; }
   .cesium-viewer-bottom { bottom: 4px; }
@@ -54,10 +54,10 @@
   #results .foot button { width: 36px; height: 32px; padding: 0; border-radius: 8px; font-size: 16px; }
   .btn { height: 40px; padding: 0 12px; white-space: nowrap; }
   #instr { margin-left: auto; display: flex; gap: 8px; align-items: flex-start; }
-  #reliefBtn, #mapBtn, #orbitBtn, #downBtn { width: 44px; padding: 0; }
-  #reliefBtn svg, #mapBtn svg, #orbitBtn svg, #downBtn svg { display: block; margin: auto; }
+  #reliefBtn, #mapBtn, #orbitBtn, #downBtn, #routeBtn { width: 44px; padding: 0; }
+  #reliefBtn svg, #mapBtn svg, #orbitBtn svg, #downBtn svg, #routeBtn svg { display: block; margin: auto; }
   /* オンのボタンは色を反転させ、起伏モードの明るい地形の上でも目立たせる */
-  #reliefBtn.on, #mapBtn.on, #orbitBtn.on, #downBtn.on { border-color: var(--accent); background: var(--accent); color: var(--panel-solid); }
+  #reliefBtn.on, #mapBtn.on, #orbitBtn.on, #downBtn.on, #routeBtn.on { border-color: var(--accent); background: var(--accent); color: var(--panel-solid); }
   /* 設定と出典（ⓘ）：操縦中に触れない上部に、小さく控えめに置く */
   #setBtn { width: 32px; height: 32px; padding: 0; margin-top: 4px; border-radius: 50%; color: var(--muted); }
   #setBtn svg { display: block; margin: auto; }
@@ -85,10 +85,12 @@
 
   #tilt { left: 50%; transform: translateX(-50%); bottom: calc(44px + env(safe-area-inset-bottom, 0px)); padding: 8px 14px; white-space: nowrap; display: flex; align-items: center; gap: 10px; font-size: 12px; color: var(--muted); }
   #tilt input { width: 140px; accent-color: var(--accent); }
-  /* スマホの横向きは、Google の出典を「Data attribution」にまとめるので、スライダーを下端に置く */
-  @media (pointer: coarse) and (max-height: 500px) and (min-width: 521px) { #tilt { bottom: calc(6px + env(safe-area-inset-bottom, 0px)); } }
+  /* スマホの横向きは、Google の出典を「Data attribution」にまとめるので、スライダーを下端近くに置く。ただし下端から30pxは Android の戻る・ホームのジェスチャー領域に触れて白い帯が出るため、避ける */
+  @media (pointer: coarse) and (max-height: 500px) and (min-width: 521px) { #tilt { bottom: calc(30px + env(safe-area-inset-bottom, 0px)); } }
+  /* 横向きのスマホは、高度・傾きのボックスを詰めて、上段のボタン列と同じ高さに収める */
+  @media (pointer: coarse) and (max-height: 500px) and (min-width: 521px) { #gauges { min-width: 0; font-size: 12px; padding: 6px 8px; line-height: 1.5; } #instr { gap: 6px; } }
 
-  .sheet { top: calc(12px + env(safe-area-inset-top, 0px)); right: 64px; width: min(340px, calc(100vw - 76px)); box-sizing: border-box; padding: 14px; background: var(--panel-solid); font-size: 14px; }
+  .sheet { top: calc(12px + env(safe-area-inset-top, 0px)); right: 64px; width: min(340px, calc(100vw - 76px)); box-sizing: border-box; padding: 14px; background: var(--panel-solid); font-size: 14px; max-height: calc(100vh - 24px); max-height: calc(100dvh - 24px - env(safe-area-inset-top, 0px)); overflow-y: auto; overscroll-behavior: contain; }
   .sheet h2 { font-size: 15px; font-weight: 600; margin: 0 0 10px; }
   .sheet p { margin: 6px 0; color: var(--muted); font-size: 13px; line-height: 1.6; }
   .sheet input[type=text], .sheet input[type=password] { width: 100%; box-sizing: border-box; height: 36px; padding: 0 10px; font: inherit; color: var(--fg); background: #1a232b; border: 1px solid var(--line); border-radius: 8px; }
@@ -97,15 +99,52 @@
   .flyrow input { flex: 1; min-width: 0; accent-color: var(--accent); }
   .flyrow b { min-width: 38px; text-align: right; font-weight: 500; color: var(--accent); font-variant-numeric: tabular-nums; }
   .row { display: flex; gap: 8px; margin-top: 10px; }
+  .sheet p.credit { margin-top: 16px; }
   .row button { height: 36px; padding: 0 12px; }
 
+  /* ルートのパネル：上段のボタン・コンパス・高度ボックスの下（左側）に置く。位置は placeRoute() が実際の下端から決める */
+  .rpanel { z-index: 6; left: 12px; top: 120px; width: min(340px, calc(100vw - 76px)); box-sizing: border-box; padding: 12px; background: var(--panel-solid); font-size: 14px; max-height: calc(100dvh - 132px); overflow-y: auto; overscroll-behavior: contain; }
+  .rhead { display: flex; align-items: center; gap: 8px; }
+  .rhead h2 { font-size: 15px; font-weight: 600; margin: 0; flex: 1; }
+  .rhead span { font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
+  .rhead button { width: 30px; height: 30px; padding: 0; border-radius: 8px; font-size: 16px; }
+  .rbtns { display: flex; gap: 6px; margin-top: 10px; }
+  .rbtns button { flex: 1; height: 36px; padding: 0 6px; white-space: nowrap; font-size: 13px; }
+  .rbtns button:disabled { opacity: 0.35; }
+  .rbtns[hidden] { display: none; }
+  .rbtns #rtPlay { flex: 1.3; }
+  #rtPlay.on { border-color: var(--accent); background: var(--accent); color: var(--panel-solid); }
+  .rpanel p { margin: 8px 0 0; color: var(--muted); font-size: 12px; line-height: 1.6; }
+  .rpanel .rlab { display: flex; justify-content: space-between; margin-top: 10px; font-size: 13px; }
+  .rpanel .rlab b { font-weight: 500; color: var(--accent); font-variant-numeric: tabular-nums; }
+  .rpanel input[type=range] { width: 100%; margin: 4px 0 0; accent-color: var(--accent); }
+  #rtTotal, #rtSpeed { margin-top: 6px; font-size: 12px; color: var(--muted); line-height: 1.6; }
+  #rtSpeed:empty { display: none; }
+  #rtListBtn { width: 100%; height: 34px; margin-top: 10px; text-align: left; padding: 0 10px; font-size: 13px; }
+  #rtText { width: 100%; box-sizing: border-box; height: 150px; margin-top: 8px; padding: 8px; font: 13px/1.5 var(--mono); color: var(--fg); background: #1a232b; border: 1px solid var(--line); border-radius: 8px; resize: vertical; white-space: pre; overflow: auto; }
+  .rlh { display: flex; align-items: center; justify-content: space-between; gap: 6px; margin-top: 8px; font-size: 11px; color: var(--muted); }
+  .rlh span { min-width: 0; }
+  .rlh button { flex: none; height: 28px; padding: 0 10px; font-size: 12px; white-space: nowrap; }
+  #rtRows { margin-top: 6px; }
+  .rseg { gap: 4px; margin-top: 6px; }
+  .rseg button.sel { border-color: var(--accent); background: var(--accent); color: var(--panel-solid); }
+  .rrow { display: flex; align-items: center; gap: 4px; margin-top: 4px; }
+  .rrow .rnum { flex: none; width: 24px; height: 24px; border-radius: 50%; background: #e53935; border: 2px solid #fff; box-sizing: border-box; color: #fff; font-size: 11px; font-weight: 700; display: grid; place-items: center; font-variant-numeric: tabular-nums; }
+  .rrow input { flex: 1; min-width: 0; height: 30px; box-sizing: border-box; padding: 0 4px; font: 12px var(--font); font-variant-numeric: tabular-nums; color: var(--fg); background: #1a232b; border: 1px solid var(--line); border-radius: 6px; }
+  .rrow button { flex: none; width: 28px; height: 30px; padding: 0; border-radius: 6px; font-size: 15px; }
+  .rrow input:disabled, .rrow button:disabled { opacity: 0.4; }
+  #rtBulkBtn { width: 100%; height: 32px; margin-top: 8px; text-align: left; padding: 0 10px; font-size: 12px; }
+  #rtMsg { margin-top: 6px; font-size: 12px; color: var(--warn); line-height: 1.6; min-height: 1em; }
+  /* 高さの低い画面（スマホの横向き）では、説明の文を省いて、ボタンと設定を見えやすくする */
+  @media (max-height: 500px) { .rpanel .hint { display: none; } }
+  body.routing #help { display: none; }   /* パソコンの操作の説明は、ルートのパネルと重なるので、作成中は隠す */
   #addr { left: 50%; transform: translateX(-50%); bottom: calc(176px + env(safe-area-inset-bottom, 0px)); padding: 4px 12px; font-size: 13px; white-space: nowrap; max-width: calc(100vw - 32px); box-sizing: border-box; overflow: hidden; text-overflow: ellipsis; pointer-events: none; }
   /* 横向きのスマホなど高さが低い画面では、右側の縦並びを詰めて右下の操作ボタンと重ならないようにする */
   @media (max-height: 420px) { #side { gap: 6px; } #side .btn { height: 36px; } }
   #toast { left: 50%; top: 50%; transform: translate(-50%, -50%); padding: 14px 18px; max-width: min(420px, calc(100vw - 48px)); font-size: 14px; line-height: 1.7; text-align: center; }
   #help { left: 12px; top: calc(64px + env(safe-area-inset-top, 0px)); padding: 8px 12px; font-size: 12px; color: var(--muted); line-height: 1.7; }
   @media (max-width: 700px), (pointer: coarse) { #help { display: none; } }
-  @media (max-width: 700px) { .sheet { top: calc(150px + env(safe-area-inset-top, 0px)); } }
+  @media (max-width: 700px) { .sheet { top: calc(150px + env(safe-area-inset-top, 0px)); max-height: calc(100vh - 162px); max-height: calc(100dvh - 162px - env(safe-area-inset-top, 0px)); } }
   @media (max-width: 520px) {
     #addr { bottom: calc(261px + env(safe-area-inset-bottom, 0px)); }
     #stick { width: 112px; height: 112px; left: 16px; }
@@ -130,6 +169,7 @@
   <button id="mapBtn" class="btn" type="button" aria-label="地図モード" aria-pressed="false" title="地図モード（国土地理院の地図を表示）"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true"><path d="M3 6l6-2.5 6 2.5 6-2.5v14.5l-6 2.5-6-2.5-6 2.5z"/><path d="M9 3.5v14.5M15 6v14.5"/></svg></button>
   <button id="orbitBtn" class="btn" type="button" aria-label="周回撮影" aria-pressed="false" title="周回撮影（見ている場所の周りを回る）"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4A8 8 0 1 0 19.4 9"/><path d="M15.6 8.4l3.8.6.9-3.7"/><circle cx="12" cy="12" r="2.2" fill="currentColor"/></svg></button>
   <button id="downBtn" class="btn" type="button" aria-label="真下ビュー" aria-pressed="false" title="真下ビュー（ピンの真上から見下ろす）"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 9V5h4M16 5h4v4M20 15v4h-4M8 19H4v-4"/><circle cx="12" cy="12" r="2.4" fill="currentColor"/></svg></button>
+  <button id="routeBtn" class="btn" type="button" aria-label="ルート" aria-pressed="false" title="ルート（複数の点を順に飛ぶ）"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 18C8 18 8 7 12 7s4 10 8 10"/><circle cx="4" cy="18" r="2" fill="currentColor"/><circle cx="12" cy="7" r="2" fill="currentColor"/><circle cx="20" cy="17" r="2" fill="currentColor"/></svg></button>
   <button id="setBtn" class="btn" type="button" aria-label="設定と出典" title="設定と出典"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M12 11v6"/><circle cx="12" cy="7.5" r="0.6" fill="currentColor"/></svg></button>
   <button id="backBtn" class="btn trail" type="button" aria-label="ひとつ前の視点へ戻る" title="ひとつ前の視点へ戻る（飛ぶ前の位置・向き）" disabled><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg></button>
   <button id="fwdBtn" class="btn trail" type="button" aria-label="ひとつ先の視点へ進む" title="ひとつ先の視点へ進む" disabled><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 5l7 7-7 7"/></svg></button>
@@ -144,7 +184,7 @@
       </svg>
     </button>
     <div id="gauges" class="panel" aria-live="off">
-      高度 <b id="gAlt">---</b> m<br>
+      <span id="gAltLabel">高度</span> <b id="gAlt">---</b> m<br>
       傾き <b id="gPitch">---</b>°
       <span id="gAglRow"><br>対地 <b id="gAgl">---</b> m</span>
     </div>
@@ -174,7 +214,7 @@
 
 <div id="tilt" class="hud panel">
   <label for="pitch">見下ろす</label>
-  <input id="pitch" type="range" min="-90" max="0" step="1" value="-30">
+  <input id="pitch" type="range" min="-90" max="0" step="1" value="0">
   <span>水平</span>
 </div>
 
@@ -198,7 +238,46 @@
   <h2 class="sub">飛ぶ時間</h2>
   <p>検索・現在地へ飛ぶときと、進む・戻るの秒数です。近い場所（約5km未満）は最大10秒です。真下ビューは3秒です。この端末に保存されます。</p>
   <label class="flyrow" for="flySec"><input id="flySec" type="range" min="2" max="30" step="1" value="5"><b id="flySecVal">5 秒</b></label>
-  <p>地図データ：Google（Map Tiles API）。地名検索：© OpenStreetMap contributors（Nominatim、Photon）、Wikipedia 日本語版、国土地理院 地名検索API。住所表示：国土地理院 逆ジオコーダ。起伏モード：国土地理院（標高タイル・色別標高図・陰影起伏図）。地図モード：国土地理院（標高タイル・標準地図）。</p>
+  <h2 class="sub">起動時の視点</h2>
+  <p>今の視点を、次回からの起動時の視点にします。画面が縦向きか横向きかを分けて保存します。（今は「<b id="startOri">縦向き</b>」の画面です）</p>
+  <div class="row"><button id="startSave" type="button">この視点を起動時にする</button><button id="startReset" type="button">初期に戻す</button></div>
+  <h2 class="sub">検索履歴</h2>
+  <p>探した場所を、新しい順に20件まで、この端末に残します。検索欄を空のまま触れると一覧が出ます。</p>
+  <div class="row"><button id="histClear" type="button">検索履歴を消す</button></div>
+  <h2 class="sub">高さの見方</h2>
+  <p><b>海抜</b>は、平均海面からの高さで、山の標高や国土地理院地図の標高と同じ基準です（日本の範囲内）。計算で求めているため、数mのずれが出ることがあります。日本の外では、<b>高度</b>（地図の基準＝地球を滑らかな楕円体に見立てた面からの高さ）を表示します。同じ場所では、高度のほうが海抜より、日本国内で約25〜45 m大きくなります。</p>
+  <p><b>対地</b>は、真下の地面からの高さです。起伏モード・地図モードでは国土地理院の標高データ（5mメッシュ。ない地域は10mメッシュ）から、Google の3D地図では地図そのものから測るため、数mから十数mの誤差が出ることがあります。</p>
+  <p class="credit">地名検索：© OpenStreetMap contributors（Nominatim、Photon）、Wikipedia 日本語版、国土地理院 地名検索API。住所表示：国土地理院 逆ジオコーダ。</p>
+</div>
+
+<div id="routePanel" class="hud panel rpanel" hidden>
+  <div class="rhead"><h2>ルート</h2><span id="rtCount">点 0／200</span><button id="rtClose" type="button" aria-label="ルートを閉じる">×</button></div>
+  <div class="rbtns"><button id="rtPlay" type="button">▶ 再生</button><button id="rtPop" type="button">1つ戻す</button><button id="rtClear" type="button">全部消す</button></div>
+  <div class="rbtns" id="rtRestartRow" hidden><button id="rtRestart" type="button">最初から</button></div>
+  <p class="hint">地図を長押し（パソコンはダブルクリック）すると、赤い番号の点が増えます。</p>
+  <p class="hint">番号の点を軽くタップすると、その点が消えます。</p>
+  <div class="rlab"><span>飛ぶ高さ（地面から）</span><b id="rtAglVal">150 m</b></div>
+  <input id="rtAgl" type="range" min="20" max="1000" step="10" value="150" aria-label="飛ぶ高さ（地面から）">
+  <div class="rlab"><span>コース全体の時間</span><b id="rtSecVal">1 分</b></div>
+  <input id="rtSec" type="range" min="0" max="74" step="1" value="10" aria-label="コース全体の時間（1番の点から最後の点まで）">
+  <div id="rtSpeed"></div>
+  <div id="rtTotal"></div>
+  <div class="rlab"><span>向き</span><b id="rtAimVal"></b></div>
+  <div class="rbtns rseg" id="rtAim"><button type="button" data-m="follow">進行方向</button><button type="button" data-m="smooth">なめらか</button><button type="button" data-m="fixed">固定</button></div>
+  <p class="hint" id="rtAimNote"></p>
+  <button id="rtListBtn" type="button" aria-expanded="false">▸ 座標の一覧</button>
+  <div id="rtList" hidden>
+    <div class="rlh"><span>番号と座標（緯度, 経度）</span><button id="rtAddHead" type="button">先頭に追加</button></div>
+    <div id="rtRows"></div>
+    <p class="hint">座標を直して Enter（または欄を離れる）で反映。＋はその点の次に足し、×はその点を消します。</p>
+    <button id="rtBulkBtn" type="button" aria-expanded="false">▸ まとめて貼り付け・控え</button>
+    <div id="rtBulk" hidden>
+      <textarea id="rtText" spellcheck="false" autocomplete="off" autocapitalize="off" wrap="off" aria-label="座標の一覧（1行に1地点、緯度, 経度）" placeholder="34.978070, 135.749321"></textarea>
+      <div class="rbtns"><button id="rtApply" type="button">反映</button><button id="rtRevert" type="button" disabled>元に戻す</button></div>
+      <p>1行に1地点（緯度, 経度）。全部選んでコピーすれば、座標の控えになります。貼り付けて「反映」を押すと、全体を置き換えます。</p>
+    </div>
+    <div id="rtMsg" aria-live="polite"></div>
+  </div>
 </div>
 
 <div id="addr" class="hud panel" aria-live="polite" hidden></div>
@@ -238,7 +317,30 @@
   scene.maximumRenderTimeChange = Infinity;
 
   const D = Cesium.Math.toRadians, R = Cesium.Math.toDegrees;
-  camera.setView({ destination: Cesium.Cartesian3.fromDegrees(135.7477, 34.9751, 400), orientation: { heading: 0, pitch: D(-30), roll: 0 } }); // 起点：京都・東寺の約600m南から北向き
+  // 起点：京都・東寺の境内の南東側から北北西向き。Cesium の視野角は画面の長い辺に対して決まり、縦と横で見え方が変わるため、縦用・横用の2つを持ち、起動時の画面の向きで選ぶ
+  const START_PORTRAIT = { lon: 135.749321, lat: 34.978070, h: 148.1, heading: 332.7, pitch: 0 };
+  const START_LANDSCAPE = { lon: 135.749321, lat: 34.978070, h: 148.1, heading: 332.7, pitch: 0 };   // 横向きの既定値
+  // ⓘ の「この視点を起動時にする」で保存した視点（この端末の中。縦用・横用）があれば、既定値より優先する
+  const START_KEYS = { port: "droneEarth.startPort", land: "droneEarth.startLand" };
+  const isLand = () => innerWidth > innerHeight;
+  const validStart = (v) => v && ["lon", "lat", "h", "heading", "pitch"].every((k) => Number.isFinite(v[k]));
+  const pickStart = (land) => { const v = store.get(land ? START_KEYS.land : START_KEYS.port, null); return validStart(v) ? v : (land ? START_LANDSCAPE : START_PORTRAIT); };
+  let startPose = null, startWasLand = isLand();   // 起動時（または最後に適用した起動時の視点）のカメラの姿勢
+  function applyStart(S) {
+    camera.setView({ destination: Cesium.Cartesian3.fromDegrees(S.lon, S.lat, S.h), orientation: { heading: D(S.heading), pitch: D(S.pitch), roll: 0 } });
+    $("pitch").value = Math.round(S.pitch);
+    startPose = { pos: camera.positionWC.clone(), heading: camera.heading, pitch: camera.pitch };
+    scene.requestRender();
+  }
+  applyStart(pickStart(isLand()));
+  // 起動してから一度も動かしていない間だけ、画面の縦横が変わったら、もう一方の向きの起動時の視点に切り替える（飛んだ先などは動かさない）
+  addEventListener("resize", () => {
+    if (isLand() === startWasLand) return;
+    startWasLand = isLand();
+    const same = startPose && Cesium.Cartesian3.distance(camera.positionWC, startPose.pos) < 0.5
+      && Math.abs(Cesium.Math.negativePiToPi(camera.heading - startPose.heading)) < 0.002 && Math.abs(camera.pitch - startPose.pitch) < 0.002;
+    if (same) applyStart(pickStart(isLand()));
+  });
 
   let tileset = null, reliefOn = false;
   // Google の出典：全文が1行に収まる幅（約640px超）では画面に出し、狭いときだけ「Data attribution」のボタンにまとめる
@@ -275,7 +377,7 @@
   showSpeed();
   $("speedBtn").onclick = cycleSpeed;
 
-  const typing = () => { const a = document.activeElement; return a && (a.tagName === "INPUT" && a.type !== "range"); };
+  const typing = () => { const a = document.activeElement; return a && ((a.tagName === "INPUT" && a.type !== "range") || a.tagName === "TEXTAREA"); };
   addEventListener("keydown", (e) => {
     if (typing()) return;
     if (e.key === "Shift" && !e.repeat) cycleSpeed();
@@ -284,7 +386,7 @@
   });
   addEventListener("keyup", (e) => keys.delete(e.code));
   // 長押しで画像や文字のメニュー（ダウンロード・共有など）が出ないようにする。入力欄は貼り付けに使うので除く
-  addEventListener("contextmenu", (e) => { if (!(e.target.closest && e.target.closest("input"))) e.preventDefault(); });
+  addEventListener("contextmenu", (e) => { if (!(e.target.closest && e.target.closest("input, textarea"))) e.preventDefault(); });
   addEventListener("blur", () => keys.clear());
 
   // スティック
@@ -334,6 +436,10 @@
     const vert = (held.up ? 1 : 0) - (held.down ? 1 : 0) + k("ArrowUp") - k("ArrowDown");
     const turn = (held.right ? 1 : 0) - (held.left ? 1 : 0) + k("ArrowRight") - k("ArrowLeft");
     const tiltKey = k("KeyX") - k("KeyZ");
+
+    // ルート再生中：スティック・矢印キーなどを操作したら止めて、その場から普通の操縦に戻る（画面に触れたときは別の所で止める）
+    if (rt && (fwd || side || vert || turn || tiltKey)) stopRoute();
+    if (rt) { if (rt.ready) stepRoute(dt); return; }
 
     // 周回中：何か操作したら止めて普通の操縦に戻る。操作がなければ回り続ける
     if (orbit && (fwd || side || vert || turn || tiltKey)) stopOrbit();
@@ -388,15 +494,17 @@
   // 画面の真ん中の地点は、3D地図から割り出さず（誤差が大きかったため）、高さと傾きから計算する
   const ORBIT_SEC = 60, orbitBtn = $("orbitBtn");
   let orbit = null, lastPlace = null;
+  let routeMode = false, rt = null, rtDone = false;   // ルート：作成モードか／再生中の状態（null なら再生していない）／最後まで飛び終えたところか
   const ofr = new Cesium.Matrix4(), oinv = new Cesium.Matrix4(), oloc = new Cesium.Cartesian3(), opos = new Cesium.Cartesian3();
   // ある地点の地面（建物があれば屋上）の高さ。起伏モードは地形から、Google の地図は読み込み済みの3D地図から、測れなければ国土地理院の標高API
   async function groundAt(lon, lat) {
     const c = Cesium.Cartographic.fromDegrees(lon, lat);
     let h = reliefOn && scene.globe ? scene.globe.getHeight(c) : tileset && tileset.show && scene.sampleHeightSupported ? scene.sampleHeight(c) : undefined;
-    if (h === undefined) { const e = await elevation(lon, lat); h = e === null ? undefined : e + GEOID; }
+    if (h === undefined) { const e = await elevation(lon, lat); h = e === null ? undefined : e + geoidAt(lon, lat); }
     return h;
   }
   function stopOrbit() {
+    stopRoute();   // 検索・現在地・戻る進む・コンパスなど、周回を止める操作は、ルート再生も止める
     if (!orbit) return;
     orbit = null;
     orbitBtn.classList.remove("on");
@@ -449,6 +557,7 @@
   orbitBtn.onclick = () => {
     if (orbit) { stopOrbit(); toast("周回を止めました。", 1000); return; }
     if (flying) return;
+    stopRoute();
     northing = false;
     startOrbit();
   };
@@ -496,23 +605,56 @@
 
   // ---- 起伏モード（国土地理院の標高データで地形を立体にし、色別標高図と陰影起伏図を重ねる。日本国内のみ） ----
   // 標高タイル（PNG）の1画素 = R*65536 + G*256 + B（0.01m 単位）。2^23 はデータなし（海など）
-  // 国土地理院の標高は海面からの高さなので、地図の基準（楕円体）に合わせるため、日本付近のおおよその差 37m を足す
-  const GEOID = 37, DEM_MAX = 14, demCache = new Map();
-  function demTile(z, x, y) {
-    const k = z + "/" + x + "/" + y;
+  // 国土地理院の標高は海面からの高さ（海抜）。地図の基準（楕円体）に合わせるため、ジオイド高（海面と楕円体の差）を足す。ジオイド高は場所によって約25〜45m違う
+  // ジオイド高の表：国土地理院のジオイド計算（https://vldb.gsi.go.jp/sokuchi/surveycalc/geoid/calcgh/）で取った1度刻みの値。北緯24〜46度（23行）×東経122〜146度（25列）、0.1m単位。間は直線補間する（実測30地点との差は、最大2.9m・平均0.8m）
+  const GEOID_TBL = [
+    149,180,212,237,282,254,293,331,357,372,377,378,373,386,395,425,444,461,466,480,445,350,286,363,373,
+    205,226,257,280,271,260,245,294,335,370,348,356,373,375,400,417,437,450,464,471,426,334,379,391,363,
+    202,231,263,282,293,292,286,256,287,344,359,368,365,382,398,409,427,438,451,439,394,361,401,383,366,
+    183,214,246,279,302,318,328,262,246,297,337,351,355,372,389,405,420,429,444,425,466,342,333,362,346,
+    169,199,230,262,296,311,318,301,253,264,337,353,352,370,384,401,413,430,441,402,501,330,306,330,332,
+    153,188,215,242,275,299,306,306,271,248,288,332,361,364,381,395,405,428,429,366,371,236,307,321,306,
+    143,177,208,234,258,292,306,311,306,259,273,321,347,361,376,386,397,426,422,347,254,233,303,303,285,
+    143,170,196,220,248,277,298,312,317,296,270,297,331,356,371,380,391,426,423,353,197,245,292,286,267,
+    129,163,188,213,240,268,296,304,323,316,262,316,322,332,354,371,386,417,416,331,162,248,286,283,262,
+    124,158,182,213,239,264,284,311,326,333,313,350,354,347,345,358,375,410,435,339,143,240,277,275,256,
+    117,152,184,212,236,262,284,299,315,326,323,348,381,373,408,366,381,406,402,255,109,230,269,261,252,
+    111,143,175,206,228,258,282,295,302,315,332,359,367,372,375,386,418,406,351,230,132,210,245,246,228,
+    110,135,164,195,224,246,276,296,277,285,305,338,341,353,369,409,431,426,395,317,199,171,227,237,228,
+    105,137,162,191,211,238,266,294,272,279,294,320,319,333,353,379,404,433,431,391,290,173,190,232,228,
+    99,129,158,185,210,235,262,258,262,279,286,292,318,310,328,363,358,383,418,419,361,249,172,219,232,
+    100,130,156,181,210,241,247,235,254,255,265,281,307,307,318,331,348,371,398,417,389,253,158,204,228,
+    93,123,150,181,205,241,237,235,234,243,255,266,296,305,316,321,330,348,380,409,378,242,152,176,214,
+    74,112,153,182,202,241,259,269,238,232,242,253,264,276,290,301,309,324,353,364,296,176,118,117,168,
+    72,101,139,174,201,226,259,262,247,230,234,243,256,265,276,286,295,306,342,333,229,213,152,122,94,
+    64,92,120,153,179,200,226,237,246,256,266,269,286,271,264,273,283,292,315,338,307,303,296,294,210,
+    53,81,106,135,162,182,213,224,240,247,255,267,276,283,279,270,278,277,301,309,316,321,312,315,313,
+    52,69,92,119,142,164,186,212,224,236,240,248,259,285,296,274,260,270,287,296,286,284,282,260,255,
+    47,66,81,106,128,149,170,187,207,223,230,235,241,255,279,288,268,250,259,267,266,261,250,233,231,
+  ];
+  function geoidAt(lon, lat) {
+    const la = Math.min(Math.max(lat, 24), 46 - 1e-9), lo = Math.min(Math.max(lon, 122), 146 - 1e-9);
+    const a = Math.floor(la) - 24, b = Math.floor(lo) - 122, fa = la - Math.floor(la), fb = lo - Math.floor(lo);
+    const t = (r, c) => GEOID_TBL[r * 25 + c];
+    return ((t(a, b) * (1 - fb) + t(a, b + 1) * fb) * (1 - fa) + (t(a + 1, b) * (1 - fb) + t(a + 1, b + 1) * fb) * fa) / 10;
+  }
+  // 標高タイルは、10mメッシュ（dem_png、14段階まで）と5mメッシュ（dem5a_png、15段階。ない地域・欠けた画素は10mメッシュで補う）
+  const DEM_MAX = 14, DEM5_Z = 15, demCache = new Map();
+  function demTile(src, z, x, y) {
+    const k = src + "/" + z + "/" + x + "/" + y;
     if (!demCache.has(k)) {
-      if (demCache.size > 300) demCache.delete(demCache.keys().next().value);   // 古いものから捨てる
-      demCache.set(k, fetch("https://cyberjapandata.gsi.go.jp/xyz/dem_png/" + k + ".png")
+      if (demCache.size > 200) demCache.delete(demCache.keys().next().value);   // 古いものから捨てる
+      demCache.set(k, fetch("https://cyberjapandata.gsi.go.jp/xyz/" + k + ".png")
         .then((r) => r.ok ? r.blob() : null)
         .then((b) => b && createImageBitmap(b))
         .then((img) => {
           if (!img) return null;   // 日本の外などデータのない所
           const cv = document.createElement("canvas"); cv.width = cv.height = 256;
           const cx = cv.getContext("2d", { willReadFrequently: true }); cx.drawImage(img, 0, 0);
-          const d = cx.getImageData(0, 0, 256, 256).data, h = new Float32Array(65536);
+          const d = cx.getImageData(0, 0, 256, 256).data, h = new Float32Array(65536), none = src === "dem5a_png" ? NaN : 0;   // 5mメッシュの欠けは NaN（あとで10mメッシュで補う）
           for (let i = 0; i < 65536; i++) {
             const v = d[i * 4] * 65536 + d[i * 4 + 1] * 256 + d[i * 4 + 2];
-            h[i] = v === 8388608 ? 0 : (v < 8388608 ? v : v - 16777216) * 0.01;
+            h[i] = v === 8388608 ? none : (v < 8388608 ? v : v - 16777216) * 0.01;
           }
           return h;
         })
@@ -521,22 +663,35 @@
     return demCache.get(k);
   }
   const N = 65;   // 1枚の地形を 65×65 点で作る
+  // 標高タイル t（{ h, sc, px, py }）から、地形タイル(x, y)の i, j 番目の点の標高を、周りの4画素から割り出す（なめらかにするため）。欠けていれば NaN
+  function demAt(t, x, y, i, j) {
+    const step = 256 / t.sc / (N - 1);
+    const fx = Math.min((x - t.px * t.sc) / t.sc * 256 + i * step, 255), fy = Math.min((y - t.py * t.sc) / t.sc * 256 + j * step, 255);
+    const x0 = Math.floor(fx), y0 = Math.floor(fy), x1 = Math.min(x0 + 1, 255), y1 = Math.min(y0 + 1, 255), ax = fx - x0, ay = fy - y0, h = t.h;
+    const top = h[y0 * 256 + x0] * (1 - ax) + h[y0 * 256 + x1] * ax, bot = h[y1 * 256 + x0] * (1 - ax) + h[y1 * 256 + x1] * ax;
+    return top * (1 - ay) + bot * ay;
+  }
   const terrain = new Cesium.CustomHeightmapTerrainProvider({
     width: N, height: N, tilingScheme: new Cesium.WebMercatorTilingScheme(), credit: "国土地理院",
     callback: async (x, y, z) => {
       const out = new Float32Array(N * N);
       if (z < 1) return out;
-      // 14段階より細かい所は、14段階のデータを引き伸ばして使う
-      const zz = Math.min(z, DEM_MAX), sc = 2 ** (z - zz), px = Math.floor(x / sc), py = Math.floor(y / sc);
-      const h = await demTile(zz, px, py);
-      if (!h) return out;
-      const ox = (x - px * sc) / sc * 256, oy = (y - py * sc) / sc * 256, step = 256 / sc / (N - 1);
-      for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) {
-        // なめらかにするため、周りの4画素から割り出す
-        const fx = Math.min(ox + i * step, 255), fy = Math.min(oy + j * step, 255);
-        const x0 = Math.floor(fx), y0 = Math.floor(fy), x1 = Math.min(x0 + 1, 255), y1 = Math.min(y0 + 1, 255), ax = fx - x0, ay = fy - y0;
-        const top = h[y0 * 256 + x0] * (1 - ax) + h[y0 * 256 + x1] * ax, bot = h[y1 * 256 + x0] * (1 - ax) + h[y1 * 256 + x1] * ax;
-        out[j * N + i] = top * (1 - ay) + bot * ay + GEOID;
+      // 標高タイルより細かい所は、そのデータを引き伸ばして使う（10mメッシュは14段階、5mメッシュは15段階まで）
+      const tile = async (src, zmax) => {
+        const zz = Math.min(z, zmax), sc = 2 ** (z - zz), px = Math.floor(x / sc), py = Math.floor(y / sc), h = await demTile(src, zz, px, py);
+        return h && { h, sc, px, py };
+      };
+      const [t5, t10] = await Promise.all([z >= DEM5_Z ? tile("dem5a_png", DEM5_Z) : null, tile("dem_png", DEM_MAX)]);
+      if (!t5 && !t10) return out;
+      const n2 = 2 ** z;
+      for (let j = 0; j < N; j++) {
+        const lat = Math.atan(Math.sinh(Math.PI * (1 - 2 * (y + j / (N - 1)) / n2))) * 180 / Math.PI;
+        for (let i = 0; i < N; i++) {
+          const lon = (x + i / (N - 1)) / n2 * 360 - 180;
+          let e = t5 ? demAt(t5, x, y, i, j) : NaN;
+          if (!(e === e)) e = t10 ? demAt(t10, x, y, i, j) : 0;
+          out[j * N + i] = e + geoidAt(lon, lat);
+        }
       }
       return out;
     }
@@ -622,14 +777,18 @@
   // 読み込み中も描き続けないと、届いた地図が次に触るまで画面に出ないことがある
   const loading = () => (tileset && tileset.show && !tileset.tilesLoaded) || (reliefOn && scene.globe && !scene.globe.tilesLoaded);
   (function watch() {
-    if (keys.size || stickId !== null || held.up || held.down || held.left || held.right || follow || northing || flying || orbit || loading()) scene.requestRender();
+    if (keys.size || stickId !== null || held.up || held.down || held.left || held.right || follow || northing || flying || orbit || rt || loading()) scene.requestRender();
     requestAnimationFrame(watch);
   })();
 
   // 計器
   setInterval(() => {
     const c = camera.positionCartographic;
-    $("gAlt").textContent = Math.round(c.height).toLocaleString();
+    // 日本の範囲（北緯24〜46度・東経122〜146度）では「海抜」（楕円体高 − ジオイド高）、外では「高度」（楕円体高）
+    const lat = R(c.latitude), lon = R(c.longitude), jp = lat >= 24 && lat <= 46 && lon >= 122 && lon <= 146;
+    $("gAltLabel").textContent = jp ? "海抜" : "高度";
+    $("gAlt").textContent = Math.round(jp ? c.height - geoidAt(lon, lat) : c.height).toLocaleString();
+    setTrailBtns();   // 手で動かしたあとに「戻る」を押せる状態にする
     $("gPitch").textContent = Math.round(R(camera.pitch));
     if (!follow) measureGround();   // 高さ維持中は0.1秒おきに測っているので、オフのときだけここで測る
     $("gAgl").textContent = groundH === undefined ? "---" : Math.round(c.height - groundH).toLocaleString();
@@ -665,6 +824,7 @@
     }
     pin.position = position;
     pin.label.text = label;
+    pin.show = !routeMode;   // ルート作成中は、通常の1本ピンを隠す
     scene.requestRender();
   }
   // ---- 進む・戻る（飛んだ場所の履歴。飛び出す前の視点・ピン・周回の中心を覚えておく） ----
@@ -679,7 +839,14 @@
   const trail = [];
   let trailAt = -1;
   const backBtn = $("backBtn"), fwdBtn = $("fwdBtn");
-  function setTrailBtns() { backBtn.disabled = trailAt <= 0; fwdBtn.disabled = trailAt >= trail.length - 1; }
+  // 着いた所（履歴の今の項目）から、手で動かしたか：20m以上動いた、または向き・傾きが2度以上変わった
+  function movedHere() {
+    if (trailAt < 0 || !trail[trailAt].view) return false;
+    const a = trail[trailAt].view;
+    return Cesium.Cartesian3.distance(camera.positionWC, a.destination) > 20
+      || Math.abs(Cesium.Math.negativePiToPi(camera.heading - a.heading)) > D(2) || Math.abs(camera.pitch - a.pitch) > D(2);
+  }
+  function setTrailBtns() { backBtn.disabled = !(trailAt > 0 || (trailAt === 0 && movedHere())); fwdBtn.disabled = trailAt >= trail.length - 1; }
   const snapView = () => ({
     view: { destination: Cesium.Cartesian3.clone(camera.positionWC), heading: camera.heading, pitch: camera.pitch },
     pin: pinAt ? { ...pinAt } : null, place: lastPlace ? { ...lastPlace } : null
@@ -688,15 +855,21 @@
   function trailDepart() {
     const dep = snapView();
     if (trailAt < 0) { trail.push(dep); trailAt = 0; }
+    else if (movedHere()) { trail.length = trailAt + 1; trail.push(dep); trailAt++; }   // 手で動かしたあとから飛ぶときは、着いた所を残し、今の位置も一つの地点にする
     else { trail.length = trailAt + 1; trail[trailAt] = dep; }
     const entry = {};
     trail.push(entry); trailAt++;
-    if (trail.length > TRAIL_MAX) { trail.shift(); trailAt--; }
+    while (trail.length > TRAIL_MAX) { trail.shift(); trailAt--; }
     setTrailBtns();
     return entry;
   }
   function trailGo(delta) {
     if (flying) return;
+    if (movedHere()) {   // 手で動かしたあと：今の位置も一つの地点として挟む（戻ると、直前に着いた所へ戻る）
+      trail.splice(trailAt + 1, 0, snapView());
+      trailAt++;
+      while (trail.length > TRAIL_MAX) { trail.shift(); trailAt--; }
+    }
     const to = trailAt + delta;
     if (to < 0 || to >= trail.length || !trail[to].view) return;
     stopOrbit();
@@ -750,8 +923,8 @@
     const done = finish;
     // 目的地と、そこを眺める位置（少し南）の地面のうち高い方から 450m 上へ。山の中に入らないようにする
     const [a, b] = await Promise.all([elevation(lon, lat), elevation(lon, lat - 0.0045)]);
-    const ground = a === null && b === null ? 0 : Math.max(a ?? -Infinity, b ?? -Infinity) + GEOID;
-    setPin(lon, lat, name, a === null ? undefined : a + GEOID);
+    const ground = a === null && b === null ? 0 : Math.max(a ?? -Infinity, b ?? -Infinity) + geoidAt(lon, lat);
+    setPin(lon, lat, name, a === null ? undefined : a + geoidAt(lon, lat));
     const destination = Cesium.Cartesian3.fromDegrees(lon, lat - 0.0045, ground + 450);
     // 500m以上離れているとき：①その場で目的地の方へ向く ②向きを保って飛ぶ ③着いたら北を向く。近いときは、従来どおり飛びながら北へ
     const cp = camera.positionCartographic, east = (lon - R(cp.longitude)) * Math.cos(cp.latitude), north = lat - 0.0045 - R(cp.latitude);
@@ -804,11 +977,20 @@
 
   // 地図を、スマホでは約0.6秒の長押し、パソコンではダブルクリックしたら、そこへピンを移す（ドラッグ・ピンチ・飛行中は対象外。軽いタップ・1回のクリックでは動かさない）
   let tap = null, lastClick = null;
-  viewer.canvas.addEventListener("pointerdown", (e) => { tap = e.isPrimary ? { x: e.clientX, y: e.clientY, t: Date.now() } : null; });
+  viewer.canvas.addEventListener("pointerdown", (e) => {
+    tap = e.isPrimary ? { x: e.clientX, y: e.clientY, t: Date.now() } : null;
+    if (rt) { stopRoute(); tap = null; }   // ルート再生中は、画面に触れると止まる（そのまま長押しで点が増えないよう、触れた分は捨てる）
+  });
   viewer.canvas.addEventListener("pointerup", (e) => {
     const t = tap; tap = null;
     if (!t || flying || Math.hypot(e.clientX - t.x, e.clientY - t.y) > 8) return;
     const now = Date.now();
+    // ルート作成中：番号の点を軽くタップしたら、その点を消す
+    if (routeMode && !rt && now - t.t < (e.pointerType === "mouse" ? 400 : 600)) {
+      const r0 = viewer.canvas.getBoundingClientRect();
+      const k = rtPickIndex(e.clientX - r0.left, e.clientY - r0.top);
+      if (k >= 0) { lastClick = null; rtRemove(k); return; }
+    }
     if (e.pointerType === "mouse") {
       // マウス：短いクリックを2回、0.4秒以内・15px以内で重ねたときだけ
       if (now - t.t > 400) { lastClick = null; return; }
@@ -821,8 +1003,477 @@
     if (!p) { toast("ここにはピンを立てられません。", 1500); return; }
     const c = Cesium.Cartographic.fromCartesian(p);
     const lon = R(c.longitude), lat = R(c.latitude);
+    if (routeMode) { rtAdd(lon, lat, c.height); return; }   // ルート作成中は、通常のピンではなく点を足す
     setPin(lon, lat, lat.toFixed(6) + ", " + lon.toFixed(6), c.height);
   });
+
+  // ---- ルート（地図や座標で打った複数の点の上空を、滑らかな曲線で順に飛ぶ。200点まで） ----
+  // 曲線・時間配分・向き・高さの計算は、Cesium に頼らない関数（ROUTE-MATH の間）。Node の模擬テストで確かめている
+  // ROUTE-MATH-BEGIN
+  const RT_LAT_M = 110574, RT_LON_M = 111320;
+  // 経度・緯度 ⇔ 起点 o を原点とする平面（メートル）。往復で元に戻るので、曲線は点の真上をちょうど通る
+  function rtToXY(lon, lat, o) { return [(lon - o.lon) * Math.cos(o.lat * Math.PI / 180) * RT_LON_M, (lat - o.lat) * RT_LAT_M]; }
+  function rtFromXY(x, y, o) { return [o.lon + x / (Math.cos(o.lat * Math.PI / 180) * RT_LON_M), o.lat + y / RT_LAT_M]; }
+  // 端の外側には、折り返した仮の点を置く
+  function rtCtl(P, k) {
+    const n = P.length;
+    if (k < 0) return [2 * P[0][0] - P[1][0], 2 * P[0][1] - P[1][1]];
+    if (k >= n) return [2 * P[n - 1][0] - P[n - 2][0], 2 * P[n - 1][1] - P[n - 2][1]];
+    return P[k];
+  }
+  // 向心 Catmull-Rom（Barry-Goldman 法）。区間 i（P[i]→P[i+1]）の s（0〜1）の位置
+  function rtCurve(P, i, s) {
+    const p0 = rtCtl(P, i - 1), p1 = P[i], p2 = P[i + 1], p3 = rtCtl(P, i + 2);
+    const k = (a, b) => Math.max(Math.sqrt(Math.hypot(b[0] - a[0], b[1] - a[1])), 1e-3);
+    const t0 = 0, t1 = t0 + k(p0, p1), t2 = t1 + k(p1, p2), t3 = t2 + k(p2, p3), t = t1 + (t2 - t1) * s;
+    const L = (a, b, ta, tb) => [(a[0] * (tb - t) + b[0] * (t - ta)) / (tb - ta), (a[1] * (tb - t) + b[1] * (t - ta)) / (tb - ta)];
+    const a1 = L(p0, p1, t0, t1), a2 = L(p1, p2, t1, t2), a3 = L(p2, p3, t2, t3);
+    return L(L(a1, a2, t0, t2), L(a2, a3, t1, t3), t1, t2);
+  }
+  // 区間をまたいだ位置 u（0〜n。整数が点の真上）
+  function rtPos(P, u) {
+    const n = P.length - 1; u = Math.min(Math.max(u, 0), n);
+    const i = Math.min(Math.floor(u), n - 1);
+    return rtCurve(P, i, u - i);
+  }
+  // 曲線の長さの表：区間 from（P[from]→P[from+1]）から最後までを細かく刻み、距離を足していく。us：位置 u、ds：そこまでの距離（m）、L：全長
+  function rtArcTable(P, from) {
+    const n = P.length - 1, K = 48, us = [], ds = [];
+    let d = 0, prev = null;
+    for (let i = from; i < n; i++) for (let k = (i === from ? 0 : 1); k <= K; k++) {
+      const p = rtCurve(P, i, k / K);
+      if (prev) d += Math.hypot(p[0] - prev[0], p[1] - prev[1]);
+      prev = p; us.push(i + k / K); ds.push(d);
+    }
+    return { us, ds, L: d };
+  }
+  // 距離 d（m）の所の位置 u
+  function rtCourseU(tbl, d) {
+    const { us, ds } = tbl;
+    if (!us.length) return 0;
+    if (d <= 0) return us[0];
+    if (d >= tbl.L) return us[us.length - 1];
+    let lo = 0, hi = ds.length - 1;
+    while (hi - lo > 1) { const m = (lo + hi) >> 1; if (ds[m] <= d) lo = m; else hi = m; }
+    const w = ds[hi] - ds[lo];
+    return us[lo] + (w > 0 ? (d - ds[lo]) / w : 0) * (us[hi] - us[lo]);
+  }
+  // 点の並び（経度・緯度）を通る曲線の水平の長さ（m）
+  function rtPathLength(list) {
+    if (list.length < 2) return 0;
+    const o = { lon: list[0].lon, lat: list[0].lat };
+    return rtArcTable(list.map((p) => rtToXY(p.lon, p.lat, o)), 0).L;
+  }
+  // 時刻 t（秒）から位置 u。最初の区間（現在地→最初の点）は T0 秒（なめらかに加速）。
+  // そのあとのコース（最初の点→最後の点）は、全体で Tc 秒をかけて一定の速さで進み、最後の約2秒でなめらかに減速する
+  function rtU(t, n, T0, Tc, tbl) {
+    const tot = T0 + (n > 1 ? Tc : 0);
+    if (t <= 0) return 0;
+    if (t >= tot) return n;
+    if (t < T0) { const x = t / T0; return n === 1 ? 3 * x * x - 2 * x * x * x : 2 * x * x - x * x * x; }
+    const tau = t - T0, r = Math.min(2, Tc / 2), v = tbl.L / (Tc - r / 2), f = (x) => x * x * x - x * x * x * x / 2;
+    return rtCourseU(tbl, tau <= Tc - r ? v * tau : tbl.L - v * r * f((Tc - tau) / r));
+  }
+  // 全体の時間（秒）：最初の区間 T0 ＋ コース Tc（点が1個のときはコースなし）
+  function rtTotalSec(n, Tc, T0) { return n > 0 ? T0 + (n > 1 ? Tc : 0) : 0; }
+  // 長さと速さの言い方
+  function rtDist(m) { return m < 1000 ? Math.round(m) + " m" : (m / 1000).toFixed(m < 10000 ? 2 : 1) + " km"; }
+  // 進行方向（北から時計回りのラジアン）。ほぼ動かないときは null
+  function rtHeading(P, u) {
+    const n = P.length - 1, a = rtPos(P, u - 0.02), b = rtPos(P, u + 0.02);
+    return Math.hypot(b[0] - a[0], b[1] - a[1]) < 1e-6 ? null : Math.atan2(b[0] - a[0], b[1] - a[1]);
+  }
+  // 「なめらか」の向き：いまの位置 a から、少し先の位置 b の方位（北から時計回りのラジアン）。5m未満しか離れていなければ null
+  function rtAimHeading(a, b) { return Math.hypot(b[0] - a[0], b[1] - a[1]) < 5 ? null : Math.atan2(b[0] - a[0], b[1] - a[1]); }
+  // 先読みの秒数：4秒、または500m先（遅いときは長く先を見て、振れを抑える）の長い方
+  function rtLook(v) { return v > 0 ? Math.max(4, 500 / v) : 4; }
+  // 向きを目標へ少しずつ寄せる（k は 0〜1。近い回り方で）
+  function rtTurn(h, target, k) {
+    let d = (target - h) % (2 * Math.PI);
+    if (d > Math.PI) d -= 2 * Math.PI; else if (d < -Math.PI) d += 2 * Math.PI;
+    return h + d * k;
+  }
+  // 地面の高さ：今の真下と0.7秒先のうち高い方。測れなければ直前の値
+  function rtGround(a, b, prev) {
+    const v = [a, b].filter((x) => Number.isFinite(x));
+    return v.length ? Math.max(...v) : prev;
+  }
+  // 飛ぶ高さ：上がるのは速め（毎秒4）、下がるのはゆっくり（毎秒1.2）
+  function rtClimb(h, target, dt) {
+    const d = target - h;
+    return h + d * Math.min(1, dt * (d > 0 ? 4 : 1.2));
+  }
+  // 座標の一覧の読み取り。1行に1地点。全角・「、」・丸かっこも読む。緯度が90を超え経度が90以下のときは「経度, 緯度」と見なして入れ替える
+  function rtParse(text) {
+    const pts = [], bad = [], swapped = [];
+    const re = /^([+-]?\d+(?:\.\d+)?)\s*[,\s]\s*([+-]?\d+(?:\.\d+)?)$/;
+    String(text).split(/\r\n|\r|\n/).forEach((raw, i) => {
+      const s = raw.normalize("NFKC").replace(/[−‐‑–—]/g, "-").replace(/[、，]/g, ",").replace(/[()]/g, "").trim();
+      if (!s) return;
+      const m = re.exec(s);
+      if (!m) { bad.push(i + 1); return; }
+      let lat = +m[1], lon = +m[2], sw = false;
+      if (Math.abs(lat) > 90 && Math.abs(lon) <= 90) { [lat, lon] = [lon, lat]; sw = true; }
+      if (!(Math.abs(lat) <= 90 && Math.abs(lon) <= 180)) { bad.push(i + 1); return; }
+      if (sw) swapped.push(i + 1);
+      pts.push({ lon, lat });
+    });
+    return { pts, bad, swapped };
+  }
+  // 「3行目と17行目」のような言い方（8行を超えたら「ほか○行」）
+  function rtLines(a) {
+    const names = a.slice(0, 8).map((n) => n + "行目");
+    if (a.length > 8) return names.join("、") + "ほか" + (a.length - 8) + "行";
+    return names.length > 1 ? names.slice(0, -1).join("、") + "と" + names[names.length - 1] : names[0];
+  }
+  // 全体の時間の言い方
+  function rtTime(sec) { return sec < 60 ? Math.round(sec) + " 秒" : Math.floor(sec / 60) + " 分" + (Math.round(sec % 60) ? " " + Math.round(sec % 60) + " 秒" : ""); }
+  // ROUTE-MATH-END
+
+  const RT_MAX = 200, RT_KEY = "droneEarth.route", RT_SMALL_OVER = 50, RT_FIRST_SEC = 3;   // RT_FIRST_SEC：現在地から最初の点まで飛ぶ秒数
+  const RT_LIFT = 3, rtPos3 = (p) => Cesium.Cartesian3.fromDegrees(p.lon, p.lat, (p.h ?? 0) + RT_LIFT);   // ピンは地図の表面より3m上（半分が埋もれて隠れないように）
+  let rtResume = null;   // 止めたあとの「次に向かう点」の番号（0始まり）。null なら最初から
+  const rtBtn = $("routeBtn"), rtPanel = $("routePanel"), rtPlay = $("rtPlay"), rtText = $("rtText"), rtMsg = $("rtMsg");
+  const rtPts = [];            // 点：{ lon, lat, h（ピンの高さ。楕円体高。調べ終わるまで undefined） }
+  // コース全体の時間（秒）の選べる値：10〜120秒は5秒ごと、2〜10分は15秒ごと、10〜30分は1分ごと
+  const RT_TIMES = [];
+  for (let s = 10; s <= 120; s += 5) RT_TIMES.push(s);
+  for (let s = 135; s <= 600; s += 15) RT_TIMES.push(s);
+  for (let s = 660; s <= 1800; s += 60) RT_TIMES.push(s);
+  const rtNearIdx = (x) => RT_TIMES.reduce((b, v, i) => Math.abs(v - x) < Math.abs(RT_TIMES[b] - x) ? i : b, 0);
+  let rtAgl = 150, rtSec = 60, rtUndo = null;   // 飛ぶ高さ（地面から）／コース全体の時間（1番の点から最後の点まで。秒）／「反映」の直前の状態
+  const rtEnts = [], rtImgs = new Map();
+  let rtAim = "smooth";   // 向きの決め方：follow（進行方向）／smooth（なめらか。少し先を向く）／fixed（飛び始めの向きのまま）
+  const RT_AIM_NOTE = {
+    follow: "曲線の進行方向に合わせます。点が蛇行していると、左右に振れます。",
+    smooth: "少し先の位置の方を向きます。左右の振れが小さくなりますが、進行方向からは少し外れます。",
+    fixed: "飛び始めの向きのままです。進行方向とは無関係に飛びます。"
+  };
+  const RT_AIM_NAME = { follow: "進行方向", smooth: "なめらか", fixed: "固定" };
+  const rtSave = () => store.set(RT_KEY, { pts: rtPts.map((p) => [+p.lon.toFixed(7), +p.lat.toFixed(7)]), agl: rtAgl, total: rtSec, aim: rtAim });
+  {
+    const sv = store.get(RT_KEY, null);
+    if (sv && typeof sv === "object") {
+      if (Number.isFinite(sv.agl)) rtAgl = Cesium.Math.clamp(Math.round(sv.agl / 10) * 10, 20, 1000);
+      if (RT_AIM_NAME[sv.aim]) rtAim = sv.aim;
+      if (Number.isFinite(sv.total)) rtSec = RT_TIMES[rtNearIdx(sv.total)];   // 以前の「1区間の時間」（sec）は引き継がない
+      if (Array.isArray(sv.pts)) for (const q of sv.pts.slice(0, RT_MAX)) if (Array.isArray(q) && Math.abs(q[1]) <= 90 && Math.abs(q[0]) <= 180) rtPts.push({ lon: +q[0], lat: +q[1] });
+    }
+    $("rtSec").min = 0; $("rtSec").max = RT_TIMES.length - 1; $("rtSec").step = 1;
+    $("rtAgl").value = rtAgl; $("rtSec").value = rtNearIdx(rtSec);
+  }
+  // コースの水平の長さ（m）。from 番目以降の点を通る曲線。点や並びが変わるまで同じ値なので覚えておく
+  let rtVer = 0; const rtLenMemo = new Map();
+  function rtLen(from) {
+    const k = rtVer + ":" + from;
+    if (!rtLenMemo.has(k)) { if (rtLenMemo.size > 20) rtLenMemo.clear(); rtLenMemo.set(k, rtPathLength(rtPts.slice(from))); }
+    return rtLenMemo.get(k);
+  }
+  // 番号つきの赤いピンの絵（通常のピンと同じ形）
+  function rtImg(n) {
+    if (rtImgs.has(n)) return rtImgs.get(n);
+    const cv = document.createElement("canvas"); cv.width = 68; cv.height = 92;
+    const x = cv.getContext("2d"); x.scale(2, 2);
+    const p = new Path2D("M17 45C17 45 3 28 3 16a14 14 0 0 1 28 0c0 12-14 29-14 29z");
+    x.fillStyle = "#e53935"; x.fill(p); x.lineWidth = 2.5; x.strokeStyle = "#fff"; x.stroke(p);
+    x.fillStyle = "#fff"; x.beginPath(); x.arc(17, 16, 9.5, 0, 7); x.fill();
+    x.fillStyle = "#c62828"; x.font = "700 " + (n > 99 ? 9 : n > 9 ? 13 : 15) + "px sans-serif"; x.textAlign = "center"; x.textBaseline = "middle"; x.fillText(String(n), 17, 16.5);
+    const url = cv.toDataURL(); rtImgs.set(n, url); return url;
+  }
+  function rtClearEnts() { rtEnts.forEach((e) => viewer.entities.remove(e)); rtEnts.length = 0; }
+  function rtDraw() {
+    rtClearEnts();
+    const s = rtPts.length > RT_SMALL_OVER ? 0.72 : 1;   // 50点を超えたら少し小さく
+    rtPts.forEach((p, i) => rtEnts.push(viewer.entities.add({
+      position: rtPos3(p),
+      billboard: { image: rtImg(i + 1), width: 34 * s, height: 46 * s, verticalOrigin: Cesium.VerticalOrigin.BOTTOM }   // 山や建物の陰のピンは見えない（奥行きを照合する）
+    })));
+    scene.requestRender();
+  }
+  // ピンの高さ：日本は国土地理院の標高＋ジオイド高、外は3D地図から（3秒で打ち切り）。調べ終わったら、そのピンだけ動かす
+  let rtFilling = false;
+  async function rtFillHeights() {
+    if (rtFilling) return;
+    rtFilling = true;
+    try {
+      for (;;) {
+        const todo = rtPts.filter((p) => p.h === undefined && !p.tried);
+        if (!todo.length) break;
+        const jp = (p) => p.lat >= 24 && p.lat <= 46 && p.lon >= 122 && p.lon <= 146;
+        const set = (p, h) => { p.tried = true; p.h = h; const i = rtPts.indexOf(p); if (i >= 0 && rtEnts[i]) rtEnts[i].position = rtPos3(p); };
+        const inJp = todo.filter(jp), out = todo.filter((p) => !jp(p));
+        let next = 0;
+        const worker = async () => { while (next < inJp.length) { const p = inJp[next++]; const e = await elevation(p.lon, p.lat); set(p, (e ?? 0) + geoidAt(p.lon, p.lat)); } };
+        const jobs = [worker(), worker(), worker(), worker()];
+        if (out.length) jobs.push(Promise.race([scene.sampleHeightMostDetailed(out.map((p) => Cesium.Cartographic.fromDegrees(p.lon, p.lat))).then((r) => r.map((x) => x.height)), new Promise((_, no) => setTimeout(no, 3000))])
+          .then((hs) => out.forEach((p, i) => set(p, hs[i] ?? 0)), () => out.forEach((p) => set(p, 0))));
+        await Promise.all(jobs);
+        scene.requestRender();
+      }
+    } finally { rtFilling = false; }
+  }
+  const rtBusy = () => flying || !!rt;
+  const rtList = () => rtPts.map((p) => p.lat.toFixed(6) + ", " + p.lon.toFixed(6)).join("\n");
+  function rtSyncText(force) { if (!$("rtBulk").hidden && (force || document.activeElement !== rtText)) rtText.value = rtList(); }
+  // 座標の一覧（1行に1地点：番号の丸・座標・＋・×）。点が増減・入れ替わったときに作り直す（座標を直しただけのときは、入力中の欄を壊さないよう作り直さない）
+  const rtFmt = (p) => p.lat.toFixed(6) + ", " + p.lon.toFixed(6);
+  function rtRenderRows() {
+    if ($("rtList").hidden) return;
+    const box = $("rtRows"); box.textContent = "";
+    rtPts.forEach((p, i) => {
+      const row = document.createElement("div"); row.className = "rrow";
+      const num = document.createElement("span"); num.className = "rnum"; num.textContent = i + 1;
+      const inp = document.createElement("input"); inp.type = "text"; inp.className = "rco"; inp.value = rtFmt(p); inp.spellcheck = false; inp.autocomplete = "off"; inp.dataset.i = i; inp.setAttribute("aria-label", (i + 1) + "番の座標");
+      const add = document.createElement("button"); add.type = "button"; add.textContent = "＋"; add.dataset.k = "add"; add.dataset.i = i; add.setAttribute("aria-label", (i + 1) + "番の次に点を足す"); add.title = (i + 1) + "番の次に点を足す";
+      const del = document.createElement("button"); del.type = "button"; del.textContent = "×"; del.dataset.k = "del"; del.dataset.i = i; del.setAttribute("aria-label", (i + 1) + "番の点を消す"); del.title = (i + 1) + "番の点を消す";
+      row.append(num, inp, add, del); box.append(row);
+    });
+    rtLock();
+  }
+  // 再生中は、一覧の編集を使えなくする
+  function rtLock() { $("rtList").querySelectorAll("#rtRows input, #rtRows button, #rtAddHead").forEach((e) => { e.disabled = !!rt; }); }
+  // at 番目（0始まり）に点を足す。途中は前後の真ん中、最後の後ろは最後の点と同じ、先頭は今の1番と同じ（点がなければ今のカメラの位置）
+  function rtInsert(at) {
+    if (rtBusy()) return;
+    if (rtPts.length >= RT_MAX) { toast("点は" + RT_MAX + "個までです。", 1500); return; }
+    let np;
+    if (!rtPts.length) { const c = camera.positionCartographic; np = { lon: R(c.longitude), lat: R(c.latitude) }; }
+    else if (at <= 0) np = { lon: rtPts[0].lon, lat: rtPts[0].lat, h: rtPts[0].h };
+    else if (at >= rtPts.length) { const q = rtPts[rtPts.length - 1]; np = { lon: q.lon, lat: q.lat, h: q.h }; }
+    else { const a = rtPts[at - 1], b = rtPts[at]; np = { lon: (a.lon + b.lon) / 2, lat: (a.lat + b.lat) / 2, h: a.h !== undefined && b.h !== undefined ? (a.h + b.h) / 2 : undefined }; }
+    at = Math.min(Math.max(at, 0), rtPts.length);
+    rtPts.splice(at, 0, np);
+    rtMsg.textContent = (at + 1) + "番に点を足しました。座標を直してください。";
+    rtChanged();
+    const inp = $("rtRows").querySelectorAll("input.rco")[at];
+    if (inp) { inp.focus(); inp.select(); inp.scrollIntoView({ block: "nearest" }); }
+  }
+  // 画面の表示を、今の状態に合わせる
+  function rtUi() {
+    const n = rtPts.length;
+    $("rtCount").textContent = "点 " + n + "／" + RT_MAX;
+    $("rtAglVal").textContent = rtAgl + " m"; $("rtSecVal").textContent = rtTime(rtSec);
+    $("rtAimVal").textContent = RT_AIM_NAME[rtAim]; $("rtAimNote").textContent = RT_AIM_NOTE[rtAim];
+    $("rtAim").querySelectorAll("button").forEach((b) => b.classList.toggle("sel", b.dataset.m === rtAim));
+    // 速さ ＝ コースの長さ ÷ コース全体の時間（コース全体で一定）。続きから飛ぶときの残りの時間は、残りの長さ ÷ その速さ
+    const Lf = n >= 2 ? rtLen(0) : 0, resumed = rtResume !== null && !rt;
+    let Tc = 0;
+    if (n >= 2) Tc = !resumed ? rtSec : (n - rtResume >= 2 && Lf > 1 ? rtLen(rtResume) * rtSec / Lf : 0);
+    $("rtSpeed").textContent = Lf > 1 ? "コースの長さ 約 " + rtDist(Lf) + "／速さ 約 " + Math.round(Lf / rtSec) + " m/秒（時速 約 " + Math.round(Lf / rtSec * 3.6) + " km）" : "";
+    $("rtTotal").textContent = n ? (resumed ? "残りは約 " : "全体で約 ") + rtTime(rtTotalSec(n, Tc, RT_FIRST_SEC)) + "（最初の " + RT_FIRST_SEC + " 秒は、そこまでの移動）" : "点を打つと、全体の時間が出ます。";
+    rtPlay.textContent = rt ? "■ 停止" : rtDone ? "▶ もう一度" : rtResume !== null ? "▶ 続きから" : "▶ 再生";
+    $("rtRestartRow").hidden = !(rtResume !== null && !rt);
+    rtPlay.classList.toggle("on", !!rt);
+    rtPlay.disabled = !rt && !n;
+    $("rtPop").disabled = !!rt || !n; $("rtClear").disabled = !!rt || !n; $("rtApply").disabled = !!rt;
+    $("rtRevert").disabled = !!rt || !rtUndo;
+    rtText.readOnly = !!rt;
+    rtLock();
+  }
+  // 点が変わったとき（足す・消す・反映・戻す・座標を直す）。keepRows：座標を直しただけで、一覧の行は作り直さない
+  function rtChanged(keepRows) {
+    rtDone = false; rtResume = null; rtVer++;
+    rtDraw(); rtUi(); rtSave(); rtSyncText(false); rtFillHeights();
+    if (!keepRows) rtRenderRows();
+  }
+  function rtAdd(lon, lat, h) {
+    if (rtBusy()) return;
+    if (rtPts.length >= RT_MAX) { toast("点は" + RT_MAX + "個までです。", 1500); return; }
+    rtPts.push({ lon, lat, h });
+    rtChanged();
+  }
+  function rtRemove(k) {
+    if (rtBusy() || k < 0 || k >= rtPts.length) return;
+    rtPts.splice(k, 1);
+    toast((k + 1) + "番の点を消しました。", 1000);
+    rtChanged();
+  }
+  function rtPickIndex(x, y) {
+    const p = scene.pick(new Cesium.Cartesian2(x, y));
+    return p && p.id ? rtEnts.indexOf(p.id) : -1;
+  }
+  $("rtPop").onclick = () => { if (rtBusy() || !rtPts.length) return; rtPts.pop(); rtChanged(); };
+  $("rtClear").onclick = () => { if (rtBusy() || !rtPts.length) return; rtPts.length = 0; rtChanged(); toast("点を全部消しました。", 1000); };
+  // 座標の一覧
+  $("rtListBtn").onclick = () => {
+    const open = $("rtList").hidden;
+    $("rtList").hidden = !open;
+    $("rtListBtn").textContent = (open ? "▾" : "▸") + " 座標の一覧";
+    $("rtListBtn").setAttribute("aria-expanded", open);
+    rtMsg.textContent = "";
+    rtRenderRows();
+    placeRoute();
+  };
+  $("rtBulkBtn").onclick = () => {
+    const open = $("rtBulk").hidden;
+    $("rtBulk").hidden = !open;
+    $("rtBulkBtn").textContent = (open ? "▾" : "▸") + " まとめて貼り付け・控え";
+    $("rtBulkBtn").setAttribute("aria-expanded", open);
+    rtMsg.textContent = "";
+    rtSyncText(true);
+    placeRoute();
+  };
+  $("rtAddHead").onclick = () => rtInsert(0);
+  // 行の座標を直す（Enter か、欄を離れたとき）。読めなければ元の値に戻す
+  $("rtRows").addEventListener("keydown", (e) => { if (e.key === "Enter" && e.target.classList.contains("rco")) e.target.blur(); });
+  $("rtRows").addEventListener("change", (e) => {
+    const inp = e.target; if (!inp.classList.contains("rco")) return;
+    const i = +inp.dataset.i, p = rtPts[i]; if (!p) return;
+    if (rtBusy()) { inp.value = rtFmt(p); return; }
+    const r = rtParse(inp.value);
+    if (r.bad.length || r.pts.length !== 1) { rtMsg.textContent = (i + 1) + "番の座標が読めません。"; inp.value = rtFmt(p); return; }
+    const q = r.pts[0];
+    rtMsg.textContent = r.swapped.length ? (i + 1) + "番を入れ替えて読みました。" : "";
+    inp.value = rtFmt(q);
+    if (q.lon.toFixed(6) === p.lon.toFixed(6) && q.lat.toFixed(6) === p.lat.toFixed(6)) return;
+    p.lon = q.lon; p.lat = q.lat; p.h = undefined; p.tried = false;   // 高さはあらためて調べる
+    rtChanged(true);
+  });
+  $("rtRows").addEventListener("click", (e) => {
+    const b = e.target.closest("button"); if (!b) return;
+    const i = +b.dataset.i;
+    if (b.dataset.k === "del") rtRemove(i); else if (b.dataset.k === "add") rtInsert(i + 1);
+  });
+  $("rtApply").onclick = () => {
+    if (rtBusy()) { toast("飛行中は反映できません。", 1500); return; }
+    const r = rtParse(rtText.value);
+    if (r.bad.length) { rtMsg.textContent = rtLines(r.bad) + "が読めませんでした。"; return; }
+    if (r.pts.length > RT_MAX) { rtMsg.textContent = "点は" + RT_MAX + "個までです（" + r.pts.length + "個ありました）。"; return; }
+    rtUndo = rtPts.map((p) => ({ ...p }));
+    const old = new Map(rtPts.map((p) => [p.lon.toFixed(6) + "," + p.lat.toFixed(6), p.h]));
+    rtPts.length = 0;
+    r.pts.forEach((p) => rtPts.push({ lon: p.lon, lat: p.lat, h: old.get(p.lon.toFixed(6) + "," + p.lat.toFixed(6)) }));
+    rtChanged(); rtSyncText(true); rtText.blur();
+    rtMsg.textContent = r.pts.length + "点を反映しました。" + (r.swapped.length ? rtLines(r.swapped) + "を入れ替えて読みました。" : "");
+  };
+  $("rtRevert").onclick = () => {
+    if (rtBusy() || !rtUndo) return;
+    rtPts.length = 0; rtUndo.forEach((p) => rtPts.push(p)); rtUndo = null;
+    rtChanged(); rtSyncText(true);
+    rtMsg.textContent = "反映の前に戻しました。";
+  };
+  // 設定（この端末に保存）
+  $("rtAgl").addEventListener("input", (e) => { rtAgl = +e.target.value; rtUi(); rtSave(); });
+  $("rtSec").addEventListener("input", (e) => { rtSec = RT_TIMES[+e.target.value]; rtUi(); rtSave(); });
+  $("rtAim").addEventListener("click", (e) => { const b = e.target.closest("button"); if (!b) return; rtAim = b.dataset.m; rtUi(); rtSave(); });
+  $("rtAgl").addEventListener("change", (e) => e.target.blur());   // 操作後は、キーボードの矢印で飛行と競合しないよう外す
+  $("rtSec").addEventListener("change", (e) => e.target.blur());
+  // 再生：いまの位置から1番の点の上空へ飛び、順に最後の点まで飛んで止まる
+  const sampleGround = (lon, lat) => {
+    const c = Cesium.Cartographic.fromDegrees(lon, lat);
+    return reliefOn && scene.globe ? scene.globe.getHeight(c) : tileset && tileset.show && scene.sampleHeightSupported ? scene.sampleHeight(c) : undefined;
+  };
+  // ピンの高さを、読み込み済みの3D地図（起伏モードは地形）の表面に合わせ直す。近づくと地図が細かくなって表面が変わるため、近く（約4km以内）のピンだけ、0.4秒おきに最大12本ずつ順に測る
+  setInterval(() => {
+    const n = rtPts.length;
+    if (!n || !(tileset || reliefOn)) return;
+    const c = camera.positionCartographic, cl = R(c.longitude), cb = R(c.latitude), kx = Math.cos(c.latitude) * RT_LON_M, now = performance.now();
+    // すべてのピンが対象。「前に測ってからの経過時間 ÷ (1 ＋ 距離/3km)」の大きい順に、1回に最大12本：近いピンは頻繁に、遠いピンはゆっくり測り直す
+    const cand = rtPts.map((p, i) => [i, (now - (p.snapT ?? -1e9)) / (1 + Math.hypot((p.lon - cl) * kx, (p.lat - cb) * RT_LAT_M) / 3000)]).sort((a, b) => b[1] - a[1]).slice(0, 12);
+    let moved = false;
+    for (const [i] of cand) {
+      const p = rtPts[i]; p.snapT = now;
+      const h = sampleGround(p.lon, p.lat);
+      if (h === undefined || Math.abs(h - (p.h ?? -1e9)) < 0.5) continue;   // 測れない（その場所の地図がまだ）、または数十cmの違いなら動かさない
+      p.h = h; p.tried = true;
+      if (rtEnts[i]) { rtEnts[i].position = rtPos3(p); moved = true; }
+    }
+    if (moved) scene.requestRender();
+  }, 400);
+  async function startRoute(fromFirst) {
+    if (flying) { toast("飛行中は再生できません。", 1500); return; }
+    if (!rtPts.length) return;
+    if (fromFirst || rtResume === null || rtResume >= rtPts.length) rtResume = null;
+    const k0 = rtResume ?? 0;   // 続きから再生するときは、止めたときの「次の点」から
+    stopOrbit();
+    northing = false; turning = null;
+    downBack = null; setDownBtn(false);
+    if (follow) { follow = false; $("aglBtn").classList.remove("on"); $("aglBtn").setAttribute("aria-pressed", "false"); }   // 高さはルートの設定が決める
+    const me = rt = { ready: false };
+    rtDone = false; rtUi();
+    const c = camera.positionCartographic, cl = R(c.longitude), cb = R(c.latitude);
+    const g0 = await groundAt(cl, cb);
+    if (rt !== me) return;   // 待っている間に止めた・操作した
+    if (g0 === undefined) { rt = null; rtUi(); toast("地面の高さを測れないため、ルートを始められません。", 2500); return; }
+    const o = { lon: cl, lat: cb };
+    me.o = o; me.P = [[0, 0], ...rtPts.slice(k0).map((p) => rtToXY(p.lon, p.lat, o))];
+    me.k0 = k0; me.n = rtPts.length - k0; me.agl = rtAgl;
+    // コース（最初に向かう点→最後の点）は、全体の長さ÷設定の時間の速さで一定に進む。最初の区間（現在地→最初の点）は RT_FIRST_SEC 秒
+    me.tbl = rtArcTable(me.P, 1);
+    const Lf = rtLen(0);
+    me.Tc = me.n > 1 && me.tbl.L > 1 && Lf > 1 ? me.tbl.L * rtSec / Lf : 0;
+    me.tot = rtTotalSec(me.n, me.Tc, RT_FIRST_SEC);
+    me.t = 0; me.acc = 0.1; me.g = g0; me.hd = camera.heading; me.pitch = camera.pitch;
+    me.ready = true;
+    toast("ルートを飛びます（全体で約 " + rtTime(me.tot) + "）。触れると止まります。", 2000);
+  }
+  function stepRoute(dt) {
+    const r = rt;
+    r.t = Math.min(r.t + dt, r.tot);
+    const U = (t) => rtU(t, r.n, RT_FIRST_SEC, r.Tc, r.tbl), u = U(r.t);
+    r.u = u;
+    const xy = rtPos(r.P, u), ll = rtFromXY(xy[0], xy[1], r.o);
+    r.acc += dt;
+    if (r.acc >= 0.1) {   // 地面は0.1秒おきに、今の真下と0.7秒先を測り、高い方に合わせる
+      r.acc = 0;
+      const xa = rtPos(r.P, U(Math.min(r.t + 0.7, r.tot))), la = rtFromXY(xa[0], xa[1], r.o);
+      r.g = rtGround(sampleGround(ll[0], ll[1]), sampleGround(la[0], la[1]), r.g);
+    }
+    // 向き：進行方向（接線）に追従／なめらか（少し先の位置の方を、ゆっくり向く）／固定（飛び始めのまま）
+    if (rtAim === "follow") {
+      const hd = rtHeading(r.P, u);
+      if (hd !== null) r.hd = rtTurn(r.hd, hd, Math.min(1, dt * 2.5));
+    } else if (rtAim === "smooth") {
+      const ua = U(Math.min(r.t + rtLook(r.Tc > 0 ? r.tbl.L / r.Tc : 0), r.tot)), xa2 = rtPos(r.P, ua);
+      const hd = rtAimHeading(xy, xa2) ?? rtHeading(r.P, u);
+      if (hd !== null) r.hd = rtTurn(r.hd, hd, Math.min(1, dt * 1.5));
+    }
+    const h = rtClimb(camera.positionCartographic.height, r.g + r.agl, dt);
+    camera.setView({ destination: Cesium.Cartesian3.fromDegrees(ll[0], ll[1], h), orientation: { heading: r.hd, pitch: r.pitch, roll: 0 } });
+    pitchEl.value = Math.round(R(r.pitch));
+    if (r.t >= r.tot) { rt = null; rtDone = true; rtResume = null; rtUi(); toast("ルートの最後に着きました。", 2000); scene.requestRender(); }
+  }
+  function stopRoute() {
+    if (!rt) return;
+    // 動き出していたら、次に向かう点（いま向かっている点）を覚える。動き出す前なら、前の記録のまま
+    if (rt.ready) { const k = rt.k0 + Math.max(0, Math.ceil((rt.u ?? 0) - 1e-9) - 1); rtResume = k < rtPts.length ? k : null; }
+    rt = null; rtDone = false; rtUi();
+    toast("ルートを止めました。", 1000);
+  }
+  rtPlay.onclick = () => { if (rt) stopRoute(); else startRoute(false); };
+  $("rtRestart").onclick = () => { if (!rt) startRoute(true); };
+
+  // パネルの開閉。ⓘ の設定シートとは同時に開かない。位置は、上段の実際の下端から決める（重ならないように）
+  function placeRoute() {
+    if (rtPanel.hidden) return;
+    const top = Math.ceil($("top").getBoundingClientRect().bottom + 8);
+    rtPanel.style.top = top + "px";
+    rtPanel.style.maxHeight = "calc(100dvh - " + (top + 12) + "px)";
+  }
+  function openRoute() {
+    routeMode = true;
+    $("setSheet").hidden = true;
+    rtBtn.classList.add("on"); rtBtn.setAttribute("aria-pressed", "true");
+    document.body.classList.add("routing");
+    if (pin) pin.show = false;
+    rtPanel.hidden = false;
+    rtDraw(); rtUi(); rtRenderRows(); rtSyncText(true); placeRoute(); rtFillHeights();
+    toast("ルート作成：地図を長押し（パソコンはダブルクリック）すると点が増えます。", 2500);
+  }
+  function closeRoute() {
+    if (!routeMode) return;
+    routeMode = false;
+    rtBtn.classList.remove("on"); rtBtn.setAttribute("aria-pressed", "false");
+    document.body.classList.remove("routing");
+    rtPanel.hidden = true;   // 番号のピンは、点を全部消すまで残す
+    if (pin) pin.show = true;
+    scene.requestRender();
+  }
+  rtBtn.onclick = () => { if (routeMode) closeRoute(); else openRoute(); };
+  $("rtClose").onclick = closeRoute;
+  addEventListener("resize", placeRoute);
+  rtUi();
+  rtDraw(); rtFillHeights();   // 保存してある点のピンは、起動時から出す
 
   // ---- 地名検索（OpenStreetMap の Nominatim と国土地理院の両方に聞き、候補から選ぶ） ----
   // 国土地理院の結果に「福岡県那珂川市」を添えるため、市区町村コードの一覧を初回の検索時に1回だけ読む（文字列として読むだけで実行しない）
@@ -882,8 +1533,44 @@
   }
 
   const resultsEl = $("results"), goBtn = $("searchForm").querySelector("button");
-  function closeResults() { resultsEl.hidden = true; resultsEl.textContent = ""; }
-  function go(p) { closeResults(); flyToPlace(p.lon, p.lat, p.name, true); toast(p.name + (p.area ? "（" + p.area + "）" : "") + " へ向かいます", 2500); $("q").blur(); }
+  function closeResults() { resultsEl.hidden = true; resultsEl.textContent = ""; histShown = false; }
+
+  // ---- 検索履歴（向かった場所を、この端末の中にだけ保存。押すと再検索せずにその場所へ飛ぶ） ----
+  const HIST_KEY = "droneEarth.history", HIST_MAX = 20;
+  let histShown = false;
+  const readHist = () => { const h = store.get(HIST_KEY, []); return Array.isArray(h) ? h.filter((o) => o && typeof o.name === "string" && Number.isFinite(o.lon) && Number.isFinite(o.lat)) : []; };
+  function addHistory(p) {
+    const h = readHist().filter((o) => !(o.name === p.name && Math.abs(o.lat - p.lat) < 0.003 && Math.abs(o.lon - p.lon) < 0.0035));
+    h.unshift({ name: p.name, area: p.area || "", lon: p.lon, lat: p.lat });
+    store.set(HIST_KEY, h.slice(0, HIST_MAX));
+  }
+  function showHistory() {
+    const h = readHist();
+    if (!h.length || !resultsEl.hidden) return;
+    h.forEach((p) => {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.innerHTML = "<b></b><small></small>";
+      b.querySelector("b").textContent = p.name;
+      b.querySelector("small").textContent = p.area;
+      b.onclick = () => go(p);
+      resultsEl.append(b);
+    });
+    const foot = document.createElement("div");
+    foot.className = "foot";
+    foot.innerHTML = '<span>検索履歴　タップでその場所へ</span><button type="button" aria-label="履歴を閉じる">×</button>';
+    foot.querySelector("button").onclick = closeResults;
+    resultsEl.append(foot);
+    resultsEl.hidden = false;
+    histShown = true;
+  }
+  $("q").addEventListener("focus", () => { if (!$("q").value) showHistory(); });
+  $("q").addEventListener("click", () => { if (!$("q").value) showHistory(); });
+  $("q").addEventListener("input", () => { if ($("q").value) { if (histShown) closeResults(); } else showHistory(); });
+  document.addEventListener("pointerdown", (e) => { if (histShown && !e.target.closest("#results, #q")) closeResults(); }, true);
+  $("histClear").onclick = () => { const n = readHist().length; store.del(HIST_KEY); if (histShown) closeResults(); toast(n ? "検索履歴を消しました（" + n + "件）" : "検索履歴はありません", 2500); };
+
+  function go(p) { closeResults(); addHistory(p); flyToPlace(p.lon, p.lat, p.name, true); toast(p.name + (p.area ? "（" + p.area + "）" : "") + " へ向かいます", 2500); $("q").blur(); }
   $("searchForm").addEventListener("submit", async (e) => {
     e.preventDefault();
     const q = $("q").value.trim();
@@ -964,7 +1651,31 @@
 
   // ---- シートの開閉 ----
   function toggle(sheetId) { $(sheetId).hidden = !$(sheetId).hidden; }
-  $("setBtn").onclick = () => { $("keyInput").value = ""; toggle("setSheet"); };
+  // 設定シートの外（地図・ボタンなど）に触れたら閉じる。ⓘ・シートの中・通知は対象外。触れた操作はそのまま地図やボタンにも届く
+  document.addEventListener("pointerdown", (e) => {
+    const sh = $("setSheet");
+    if (sh.hidden || e.target.closest("#setSheet, #setBtn, #toast")) return;
+    sh.hidden = true;
+  }, true);
+  // 今の視点を、起動時の視点（縦用・横用）として保存する／初期に戻す
+  const oriName = () => isLand() ? "横向き" : "縦向き";
+  const startKey = () => isLand() ? START_KEYS.land : START_KEYS.port;
+  function showOri() { $("startOri").textContent = oriName(); }
+  $("startSave").onclick = () => {
+    const c = camera.positionCartographic;
+    store.set(startKey(), { lon: R(c.longitude), lat: R(c.latitude), h: c.height, heading: R(Cesium.Math.zeroToTwoPi(camera.heading)), pitch: R(camera.pitch) });
+    toast(oriName() + "の起動時の視点にしました", 1800);
+  };
+  $("startReset").onclick = () => { store.del(startKey()); toast(oriName() + "の起動時の視点を初期に戻しました", 1800); };
+  // ⓘの設定シートは、上段のボタン・コンパス・高度ボックスの下に出す（重ならないように、実際の位置から決める）
+  function placeSheet() {
+    const sh = $("setSheet"); if (sh.hidden) return;
+    const top = Math.ceil($("top").getBoundingClientRect().bottom + 8);
+    sh.style.top = top + "px";
+    sh.style.maxHeight = "calc(100dvh - " + (top + 12) + "px)";
+  }
+  addEventListener("resize", () => { showOri(); placeSheet(); });
+  $("setBtn").onclick = () => { $("keyInput").value = ""; showOri(); toggle("setSheet"); if (!$("setSheet").hidden) closeRoute(); placeSheet(); };
   $("keySave").onclick = () => {
     const v = $("keyInput").value.trim();
     if (!v) { $("keyInput").placeholder = "キーを貼り付けてください"; return; }
@@ -973,7 +1684,7 @@
   $("keyClear").onclick = () => { store.del(KEY); $("setSheet").hidden = true; loadTiles(); };
 
   loadTiles();
-  if (!store.get(KEY, "")) $("setSheet").hidden = false;
+  if (!store.get(KEY, "")) { showOri(); $("setSheet").hidden = false; placeSheet(); }
 })();
 </script>
 </body>
