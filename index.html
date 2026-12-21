@@ -1193,7 +1193,7 @@
     const s = rtPts.length > RT_SMALL_OVER ? 0.72 : 1;   // 50点を超えたら少し小さく
     rtPts.forEach((p, i) => rtEnts.push(viewer.entities.add({
       position: rtPos3(p),
-      billboard: { image: rtImg(i + 1), width: 34 * s, height: 46 * s, verticalOrigin: Cesium.VerticalOrigin.BOTTOM }   // 山や建物の陰のピンは見えない（奥行きを照合する）
+      billboard: { image: rtImg(i + 1), width: 34 * s, height: 46 * s, verticalOrigin: Cesium.VerticalOrigin.BOTTOM, eyeOffset: new Cesium.Cartesian3(0, 0, -40) }   // 山や建物の陰のピンは見えない（奥行きを照合する）。奥行きの判定だけカメラ側へ40m寄せ、足元の斜面にピンが食い込んで欠けるのを防ぐ（画面上の位置は変わらない）
     })));
     scene.requestRender();
   }
