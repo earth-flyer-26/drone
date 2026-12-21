@@ -103,7 +103,7 @@
   .row button { height: 36px; padding: 0 12px; }
 
   /* ルートのパネル：上段のボタン・コンパス・高度ボックスの下（左側）に置く。位置は placeRoute() が実際の下端から決める */
-  .rpanel { z-index: 6; left: 12px; top: 120px; width: min(290px, calc(100vw - 76px)); box-sizing: border-box; padding: 12px; background: var(--panel-solid); font-size: 14px; max-height: calc(100dvh - 132px); overflow-y: auto; overscroll-behavior: contain; }
+  .rpanel { z-index: 6; left: 12px; top: 120px; width: min(340px, calc(100vw - 76px)); box-sizing: border-box; padding: 12px; background: var(--panel-solid); font-size: 14px; max-height: calc(100dvh - 132px); overflow-y: auto; overscroll-behavior: contain; }
   .rhead { display: flex; align-items: center; gap: 8px; }
   .rhead h2 { font-size: 15px; font-weight: 600; margin: 0; flex: 1; }
   .rhead span { font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
@@ -122,12 +122,15 @@
   #rtSpeed:empty { display: none; }
   #rtListBtn { width: 100%; height: 34px; margin-top: 10px; text-align: left; padding: 0 10px; font-size: 13px; }
   #rtText { width: 100%; box-sizing: border-box; height: 150px; margin-top: 8px; padding: 8px; font: 13px/1.5 var(--mono); color: var(--fg); background: #1a232b; border: 1px solid var(--line); border-radius: 8px; resize: vertical; white-space: pre; overflow: auto; }
-  .rlh { display: flex; align-items: center; justify-content: space-between; gap: 6px; margin-top: 8px; font-size: 12px; color: var(--muted); }
-  .rlh button { height: 28px; padding: 0 10px; font-size: 12px; }
-  #rtRows { margin-top: 6px; max-height: 240px; overflow-y: auto; overscroll-behavior: contain; }
+  .rlh { display: flex; align-items: center; justify-content: space-between; gap: 6px; margin-top: 8px; font-size: 11px; color: var(--muted); }
+  .rlh span { min-width: 0; }
+  .rlh button { flex: none; height: 28px; padding: 0 10px; font-size: 12px; white-space: nowrap; }
+  #rtRows { margin-top: 6px; }
+  .rseg { gap: 4px; margin-top: 6px; }
+  .rseg button.sel { border-color: var(--accent); background: var(--accent); color: var(--panel-solid); }
   .rrow { display: flex; align-items: center; gap: 4px; margin-top: 4px; }
   .rrow .rnum { flex: none; width: 24px; height: 24px; border-radius: 50%; background: #e53935; border: 2px solid #fff; box-sizing: border-box; color: #fff; font-size: 11px; font-weight: 700; display: grid; place-items: center; font-variant-numeric: tabular-nums; }
-  .rrow input { flex: 1; min-width: 0; height: 30px; box-sizing: border-box; padding: 0 3px; font: 11.5px var(--mono); letter-spacing: -0.2px; color: var(--fg); background: #1a232b; border: 1px solid var(--line); border-radius: 6px; }
+  .rrow input { flex: 1; min-width: 0; height: 30px; box-sizing: border-box; padding: 0 4px; font: 12px var(--font); font-variant-numeric: tabular-nums; color: var(--fg); background: #1a232b; border: 1px solid var(--line); border-radius: 6px; }
   .rrow button { flex: none; width: 28px; height: 30px; padding: 0; border-radius: 6px; font-size: 15px; }
   .rrow input:disabled, .rrow button:disabled { opacity: 0.4; }
   #rtBulkBtn { width: 100%; height: 32px; margin-top: 8px; text-align: left; padding: 0 10px; font-size: 12px; }
@@ -259,6 +262,9 @@
   <input id="rtSec" type="range" min="0" max="74" step="1" value="10" aria-label="コース全体の時間（1番の点から最後の点まで）">
   <div id="rtSpeed"></div>
   <div id="rtTotal"></div>
+  <div class="rlab"><span>向き</span><b id="rtAimVal"></b></div>
+  <div class="rbtns rseg" id="rtAim"><button type="button" data-m="follow">進行方向</button><button type="button" data-m="smooth">なめらか</button><button type="button" data-m="fixed">固定</button></div>
+  <p class="hint" id="rtAimNote"></p>
   <button id="rtListBtn" type="button" aria-expanded="false">▸ 座標の一覧</button>
   <div id="rtList" hidden>
     <div class="rlh"><span>番号と座標（緯度, 経度）</span><button id="rtAddHead" type="button">先頭に追加</button></div>
@@ -1077,6 +1083,10 @@
     const n = P.length - 1, a = rtPos(P, u - 0.02), b = rtPos(P, u + 0.02);
     return Math.hypot(b[0] - a[0], b[1] - a[1]) < 1e-6 ? null : Math.atan2(b[0] - a[0], b[1] - a[1]);
   }
+  // 「なめらか」の向き：いまの位置 a から、少し先の位置 b の方位（北から時計回りのラジアン）。5m未満しか離れていなければ null
+  function rtAimHeading(a, b) { return Math.hypot(b[0] - a[0], b[1] - a[1]) < 5 ? null : Math.atan2(b[0] - a[0], b[1] - a[1]); }
+  // 先読みの秒数：4秒、または500m先（遅いときは長く先を見て、振れを抑える）の長い方
+  function rtLook(v) { return v > 0 ? Math.max(4, 500 / v) : 4; }
   // 向きを目標へ少しずつ寄せる（k は 0〜1。近い回り方で）
   function rtTurn(h, target, k) {
     let d = (target - h) % (2 * Math.PI);
@@ -1133,11 +1143,19 @@
   const rtNearIdx = (x) => RT_TIMES.reduce((b, v, i) => Math.abs(v - x) < Math.abs(RT_TIMES[b] - x) ? i : b, 0);
   let rtAgl = 150, rtSec = 60, rtUndo = null;   // 飛ぶ高さ（地面から）／コース全体の時間（1番の点から最後の点まで。秒）／「反映」の直前の状態
   const rtEnts = [], rtImgs = new Map();
-  const rtSave = () => store.set(RT_KEY, { pts: rtPts.map((p) => [+p.lon.toFixed(7), +p.lat.toFixed(7)]), agl: rtAgl, total: rtSec });
+  let rtAim = "smooth";   // 向きの決め方：follow（進行方向）／smooth（なめらか。少し先を向く）／fixed（飛び始めの向きのまま）
+  const RT_AIM_NOTE = {
+    follow: "曲線の進行方向に合わせます。点が蛇行していると、左右に振れます。",
+    smooth: "少し先の位置の方を向きます。左右の振れが小さくなりますが、進行方向からは少し外れます。",
+    fixed: "飛び始めの向きのままです。進行方向とは無関係に飛びます。"
+  };
+  const RT_AIM_NAME = { follow: "進行方向", smooth: "なめらか", fixed: "固定" };
+  const rtSave = () => store.set(RT_KEY, { pts: rtPts.map((p) => [+p.lon.toFixed(7), +p.lat.toFixed(7)]), agl: rtAgl, total: rtSec, aim: rtAim });
   {
     const sv = store.get(RT_KEY, null);
     if (sv && typeof sv === "object") {
       if (Number.isFinite(sv.agl)) rtAgl = Cesium.Math.clamp(Math.round(sv.agl / 10) * 10, 20, 1000);
+      if (RT_AIM_NAME[sv.aim]) rtAim = sv.aim;
       if (Number.isFinite(sv.total)) rtSec = RT_TIMES[rtNearIdx(sv.total)];   // 以前の「1区間の時間」（sec）は引き継がない
       if (Array.isArray(sv.pts)) for (const q of sv.pts.slice(0, RT_MAX)) if (Array.isArray(q) && Math.abs(q[1]) <= 90 && Math.abs(q[0]) <= 180) rtPts.push({ lon: +q[0], lat: +q[1] });
     }
@@ -1235,6 +1253,8 @@
     const n = rtPts.length;
     $("rtCount").textContent = "点 " + n + "／" + RT_MAX;
     $("rtAglVal").textContent = rtAgl + " m"; $("rtSecVal").textContent = rtTime(rtSec);
+    $("rtAimVal").textContent = RT_AIM_NAME[rtAim]; $("rtAimNote").textContent = RT_AIM_NOTE[rtAim];
+    $("rtAim").querySelectorAll("button").forEach((b) => b.classList.toggle("sel", b.dataset.m === rtAim));
     // 速さ ＝ コースの長さ ÷ コース全体の時間（コース全体で一定）。続きから飛ぶときの残りの時間は、残りの長さ ÷ その速さ
     const Lf = n >= 2 ? rtLen(0) : 0, resumed = rtResume !== null && !rt;
     let Tc = 0;
@@ -1335,6 +1355,7 @@
   // 設定（この端末に保存）
   $("rtAgl").addEventListener("input", (e) => { rtAgl = +e.target.value; rtUi(); rtSave(); });
   $("rtSec").addEventListener("input", (e) => { rtSec = RT_TIMES[+e.target.value]; rtUi(); rtSave(); });
+  $("rtAim").addEventListener("click", (e) => { const b = e.target.closest("button"); if (!b) return; rtAim = b.dataset.m; rtUi(); rtSave(); });
   $("rtAgl").addEventListener("change", (e) => e.target.blur());   // 操作後は、キーボードの矢印で飛行と競合しないよう外す
   $("rtSec").addEventListener("change", (e) => e.target.blur());
   // 再生：いまの位置から1番の点の上空へ飛び、順に最後の点まで飛んで止まる
@@ -1343,22 +1364,20 @@
     return reliefOn && scene.globe ? scene.globe.getHeight(c) : tileset && tileset.show && scene.sampleHeightSupported ? scene.sampleHeight(c) : undefined;
   };
   // ピンの高さを、読み込み済みの3D地図（起伏モードは地形）の表面に合わせ直す。近づくと地図が細かくなって表面が変わるため、近く（約4km以内）のピンだけ、0.4秒おきに最大12本ずつ順に測る
-  let rtSnapI = 0;
   setInterval(() => {
     const n = rtPts.length;
     if (!n || !(tileset || reliefOn)) return;
-    const c = camera.positionCartographic, cl = R(c.longitude), cb = R(c.latitude), kx = Math.cos(c.latitude) * RT_LON_M;
-    let budget = 12, moved = false, last = rtSnapI;
-    for (let k = 0; k < n && budget > 0; k++) {
-      const i = (rtSnapI + k) % n, p = rtPts[i];
-      if (Math.hypot((p.lon - cl) * kx, (p.lat - cb) * RT_LAT_M) > 4000) continue;
-      budget--; last = (i + 1) % n;
+    const c = camera.positionCartographic, cl = R(c.longitude), cb = R(c.latitude), kx = Math.cos(c.latitude) * RT_LON_M, now = performance.now();
+    // すべてのピンが対象。「前に測ってからの経過時間 ÷ (1 ＋ 距離/3km)」の大きい順に、1回に最大12本：近いピンは頻繁に、遠いピンはゆっくり測り直す
+    const cand = rtPts.map((p, i) => [i, (now - (p.snapT ?? -1e9)) / (1 + Math.hypot((p.lon - cl) * kx, (p.lat - cb) * RT_LAT_M) / 3000)]).sort((a, b) => b[1] - a[1]).slice(0, 12);
+    let moved = false;
+    for (const [i] of cand) {
+      const p = rtPts[i]; p.snapT = now;
       const h = sampleGround(p.lon, p.lat);
-      if (h === undefined || Math.abs(h - (p.h ?? -1e9)) < 0.5) continue;   // 測れない、または数十cmの違いなら動かさない
+      if (h === undefined || Math.abs(h - (p.h ?? -1e9)) < 0.5) continue;   // 測れない（その場所の地図がまだ）、または数十cmの違いなら動かさない
       p.h = h; p.tried = true;
       if (rtEnts[i]) { rtEnts[i].position = rtPos3(p); moved = true; }
     }
-    rtSnapI = last;
     if (moved) scene.requestRender();
   }, 400);
   async function startRoute(fromFirst) {
@@ -1400,8 +1419,15 @@
       const xa = rtPos(r.P, U(Math.min(r.t + 0.7, r.tot))), la = rtFromXY(xa[0], xa[1], r.o);
       r.g = rtGround(sampleGround(ll[0], ll[1]), sampleGround(la[0], la[1]), r.g);
     }
-    const hd = rtHeading(r.P, u);
-    if (hd !== null) r.hd = rtTurn(r.hd, hd, Math.min(1, dt * 2.5));
+    // 向き：進行方向（接線）に追従／なめらか（少し先の位置の方を、ゆっくり向く）／固定（飛び始めのまま）
+    if (rtAim === "follow") {
+      const hd = rtHeading(r.P, u);
+      if (hd !== null) r.hd = rtTurn(r.hd, hd, Math.min(1, dt * 2.5));
+    } else if (rtAim === "smooth") {
+      const ua = U(Math.min(r.t + rtLook(r.Tc > 0 ? r.tbl.L / r.Tc : 0), r.tot)), xa2 = rtPos(r.P, ua);
+      const hd = rtAimHeading(xy, xa2) ?? rtHeading(r.P, u);
+      if (hd !== null) r.hd = rtTurn(r.hd, hd, Math.min(1, dt * 1.5));
+    }
     const h = rtClimb(camera.positionCartographic.height, r.g + r.agl, dt);
     camera.setView({ destination: Cesium.Cartesian3.fromDegrees(ll[0], ll[1], h), orientation: { heading: r.hd, pitch: r.pitch, roll: 0 } });
     pitchEl.value = Math.round(R(r.pitch));
