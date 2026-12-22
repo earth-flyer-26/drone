@@ -408,7 +408,7 @@
     knob.style.transform = `translate(${dx}px, ${dy}px)`;
     input.fx = dx / max; input.fy = -dy / max;
   }
-  stick.addEventListener("pointerdown", (e) => { stickId = e.pointerId; stick.setPointerCapture(e.pointerId); moveKnob(e); });
+  stick.addEventListener("pointerdown", (e) => { rtFold(); stickId = e.pointerId; stick.setPointerCapture(e.pointerId); moveKnob(e); });
   stick.addEventListener("pointermove", (e) => { if (e.pointerId === stickId) moveKnob(e); });
   const release = (e) => { if (e.pointerId !== stickId) return; stickId = null; knob.style.transform = ""; input.fx = input.fy = 0; };
   stick.addEventListener("pointerup", release);
@@ -1017,6 +1017,7 @@
   // 地図を、スマホでは約0.6秒の長押し、パソコンではダブルクリックしたら、そこへピンを移す（ドラッグ・ピンチ・飛行中は対象外。軽いタップ・1回のクリックでは動かさない）
   let tap = null, lastClick = null;
   viewer.canvas.addEventListener("pointerdown", (e) => {
+    rtFold();
     tap = e.isPrimary ? { x: e.clientX, y: e.clientY, t: Date.now() } : null;
     if (rt) { stopRoute(); tap = null; }   // ルート再生中は、画面に触れると止まる（そのまま長押しで点が増えないよう、触れた分は捨てる）
   });
@@ -1521,6 +1522,16 @@
     rtPanel.style.top = top + "px";
     // スマホ（狭い画面）では、地図に点を打てるよう、画面の約45%までにする。超える分はパネルの中でスクロール
     rtPanel.style.maxHeight = innerWidth <= 700 ? "min(45dvh, calc(100dvh - " + (top + 12) + "px))" : "calc(100dvh - " + (top + 12) + "px)";
+  }
+  // スマホ（狭い画面）で地図かスティックに触れたら、開いている一覧・設定・使い方を閉じて、パネルを小さい形に戻す（地図に点を打てるように）
+  function rtFold() {
+    if (rtPanel.hidden || innerWidth > 700) return;
+    if (!$("rtList").hidden && !$("rtBulk").hidden && rtText.value !== rtList()) return;   // 貼り付けて、まだ反映していない文があるときは閉じない
+    const a = document.activeElement;
+    if (a && rtPanel.contains(a)) a.blur();   // 直しかけの座標を、閉じる前に反映する
+    const m = rtMsg.textContent;
+    if (m.includes("読めません")) toast(m, 2500);   // 「読めません」の知らせは、閉じると見えなくなるので、画面の真ん中に出す
+    for (const [box, btn] of [["rtList", "rtListBtn"], ["rtSet", "rtSetBtn"], ["rtHelp", "rtHelpBtn"]]) if (!$(box).hidden) $(btn).click();
   }
   function openRoute() {
     routeMode = true;
