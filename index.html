@@ -504,9 +504,10 @@
   let routeMode = false, rt = null, rtDone = false;   // ルート：作成モードか／再生中の状態（null なら再生していない）／最後まで飛び終えたところか
   const ofr = new Cesium.Matrix4(), oinv = new Cesium.Matrix4(), oloc = new Cesium.Cartesian3(), opos = new Cesium.Cartesian3();
   // ある地点の地面（建物があれば屋上）の高さ。起伏モードは地形から、Google の地図は読み込み済みの3D地図から、測れなければ国土地理院の標高API
+  const pinEnts = () => pin ? [...rtEnts, pin] : rtEnts;   // 高さを測るとき、ピン自身に当たらないよう除くもの
   async function groundAt(lon, lat) {
     const c = Cesium.Cartographic.fromDegrees(lon, lat);
-    let h = reliefOn && scene.globe ? scene.globe.getHeight(c) : tileset && tileset.show && scene.sampleHeightSupported ? scene.sampleHeight(c) : undefined;
+    let h = reliefOn && scene.globe ? scene.globe.getHeight(c) : tileset && tileset.show && scene.sampleHeightSupported ? scene.sampleHeight(c, pinEnts()) : undefined;
     if (h === undefined) { const e = await elevation(lon, lat); h = e === null ? undefined : e + geoidAt(lon, lat); }
     return h;
   }
@@ -572,12 +573,13 @@
   // ---- 対地高度維持（真下の地面・建物からの高さを保つ） ----
   const AGL_MIN = 30;
   let follow = false, flying = false, aglTarget = 0, groundH, groundLast, groundSeen = 0;   // groundLast/Seen：直前に測れた地面の高さと、その時刻
+  let flySeq = 0;   // 飛行の通し番号。飛んでいる途中で次の行き先を選んだとき、前の飛行の後始末が新しい飛行を邪魔しないようにする
   const gc = new Cesium.Cartographic();
   // 真下の高さは、読み込み済みの3D地図から測る（描画の外で0.1秒おき。測れないときは undefined）
   // 起伏モードでは、国土地理院の地形から直接読む（軽い）
   function measureGround() {
     if (reliefOn) groundH = scene.globe.getHeight(camera.positionCartographic);
-    else groundH = tileset && scene.sampleHeightSupported ? scene.sampleHeight(camera.positionCartographic) : undefined;
+    else groundH = tileset && scene.sampleHeightSupported ? scene.sampleHeight(camera.positionCartographic, pinEnts()) : undefined;
     if (groundH !== undefined) { groundLast = groundH; groundSeen = Date.now(); }
     return groundH;
   }
@@ -818,7 +820,7 @@
   async function setPin(lon, lat, label, h) {
     const seq = ++pinSeq;
     if (h === undefined) {
-      try { h = await Promise.race([scene.sampleHeightMostDetailed([Cesium.Cartographic.fromDegrees(lon, lat)]).then((r) => r[0].height), new Promise((_, no) => setTimeout(no, 3000))]); } catch (e) { h = undefined; }
+      try { h = await Promise.race([scene.sampleHeightMostDetailed([Cesium.Cartographic.fromDegrees(lon, lat)], pinEnts()).then((r) => r[0].height), new Promise((_, no) => setTimeout(no, 3000))]); } catch (e) { h = undefined; }
     }
     if (seq !== pinSeq) return;   // 後から立てたピンを優先
     pinAt = { lon, lat, h, label };
@@ -892,7 +894,8 @@
   // 進む・戻る用：500m以上離れているとき、①その場で行き先の方へ向く ②向きを保って飛ぶ ③着いたら、その視点の元の向きへ回る。近いときは従来どおり飛びながら向く
   function flyViewTurn(destination, heading, pitch) {
     flying = true; turning = null;
-    const done = () => setTimeout(() => { flying = false; if (follow) startFollow(); }, 0);
+    const me = ++flySeq;
+    const done = () => setTimeout(() => { if (me !== flySeq) return; flying = false; if (follow) startFollow(); }, 0);
     const cp = camera.positionCartographic, tp = Cesium.Cartographic.fromCartesian(destination);
     const east = (R(tp.longitude) - R(cp.longitude)) * Math.cos(cp.latitude), north = R(tp.latitude) - R(cp.latitude);
     const dist = Math.hypot(east, north) * 6378137 * Math.PI / 180, sec = flyDur(dist);
@@ -907,7 +910,7 @@
         if (stopped) { done(); return; }
         setTimeout(() => camera.flyTo({
           destination, orientation: { heading: bearing, pitch, roll: 0 }, duration: sec,
-          complete: () => { turning = { to: heading, done }; scene.requestRender(); },
+          complete: () => { if (me !== flySeq) return; turning = { to: heading, done }; scene.requestRender(); },
           cancel: done
         }), 0);
       }
@@ -917,6 +920,27 @@
   backBtn.onclick = () => trailGo(-1);
   fwdBtn.onclick = () => trailGo(1);
 
+  // 国土地理院の標高がない所（日本の外など）：Google の3D地図で、目的地と眺める位置の表面の高さを測る。4秒で打ち切り、測れなければ undefined
+  async function surfaceAt(lon, lat) {
+    try {
+      const at = [lat, lat - 0.0045].map((y) => Cesium.Cartographic.fromDegrees(lon, y));
+      const r = await Promise.race([scene.sampleHeightMostDetailed(at, pinEnts()), new Promise((_, no) => setTimeout(no, 4000))]);
+      return r.map((x) => x.height);
+    } catch (e) { return [undefined, undefined]; }
+  }
+  const higher = (a, b) => a === undefined && b === undefined ? undefined : Math.max(a ?? -Infinity, b ?? -Infinity);
+  // 出発前に測れなかったとき：着いてからもう一度測り、地面の中や地面すれすれなら、地面から450m上へ上がる（着いたあとに操作していたら何もしない）
+  async function liftIfLow(me, entry, destination, lon, lat) {
+    const still = () => me === flySeq && !flying && !orbit && !rt && Cesium.Cartesian3.distance(camera.positionWC, destination) < 1;
+    await new Promise((r) => setTimeout(r, 100));   // 飛行の終わりの処理が済むのを待つ
+    if (!still()) return;
+    const g = higher(...await surfaceAt(lon, lat));
+    if (g === undefined || !still() || camera.positionCartographic.height > g + 100) return;
+    const up = Cesium.Cartesian3.fromDegrees(lon, lat - 0.0045, g + 450);
+    entry.view = { destination: up, heading: 0, pitch: D(-30) };
+    flyView(up, 0, D(-30), 2);
+  }
+
   async function flyToPlace(lon, lat, name, clearBox) {
     // 飛んでいる間は対地高度維持を休み、着いたらその場の高さを保ち直す
     stopOrbit();
@@ -925,14 +949,21 @@
     lastPlace = { lon, lat, name };   // 周回撮影の中心に使う
     flying = true;
     turning = null;
+    const me = ++flySeq;
+    camera.cancelFlight();   // 飛んでいる途中なら、その場で前の飛行をやめて、新しい行き先へ向かう
     const typed = $("q").value;   // 検索で飛んだときは、着いたら入力欄を空にする（飛行中に次の入力を始めていたら消さない）
-    const finish = () => { Object.assign(entry, snapView()); setTrailBtns(); if (clearBox && $("q").value === typed) $("q").value = ""; setTimeout(() => { flying = false; if (follow) startFollow(); }, 0); };
+    let destination, unsure = false;   // unsure：出発前に地面の高さを測れなかった
+    const finish = () => { if (me !== flySeq) return; if (unsure) liftIfLow(me, entry, destination, lon, lat); if (clearBox && $("q").value === typed) $("q").value = ""; setTimeout(() => { if (me !== flySeq) return; Object.assign(entry, snapView()); setTrailBtns(); flying = false; if (follow) startFollow(); }, 0); };   // 視点を覚えるのは、北へ回り終わったコマのあと
     const done = finish;
     // 目的地と、そこを眺める位置（少し南）の地面のうち高い方から 450m 上へ。山の中に入らないようにする
     const [a, b] = await Promise.all([elevation(lon, lat), elevation(lon, lat - 0.0045)]);
-    const ground = a === null && b === null ? 0 : Math.max(a ?? -Infinity, b ?? -Infinity) + geoidAt(lon, lat);
-    setPin(lon, lat, name, a === null ? undefined : a + geoidAt(lon, lat));
-    const destination = Cesium.Cartesian3.fromDegrees(lon, lat - 0.0045, ground + 450);
+    let ground = a === null && b === null ? undefined : Math.max(a ?? -Infinity, b ?? -Infinity) + geoidAt(lon, lat);
+    let pinH = a === null ? undefined : a + geoidAt(lon, lat);
+    if (ground === undefined) { const s = await surfaceAt(lon, lat); ground = higher(...s); pinH = s[0]; }   // 日本の外など：3D地図で測る
+    if (me !== flySeq) return;   // 調べている間に、次の行き先が選ばれた
+    if (ground === undefined) { ground = 0; unsure = true; }
+    setPin(lon, lat, name, pinH);
+    destination = Cesium.Cartesian3.fromDegrees(lon, lat - 0.0045, ground + 450);
     // 500m以上離れているとき：①その場で目的地の方へ向く ②向きを保って飛ぶ ③着いたら北を向く。近いときは、従来どおり飛びながら北へ
     const cp = camera.positionCartographic, east = (lon - R(cp.longitude)) * Math.cos(cp.latitude), north = lat - 0.0045 - R(cp.latitude);
     const dist = Math.hypot(east, north) * 6378137 * Math.PI / 180, sec = flyDur(dist);
@@ -947,7 +978,7 @@
         if (stopped) { done(); return; }
         setTimeout(() => camera.flyTo({
           destination, orientation: { heading: bearing, pitch: D(-30), roll: 0 }, duration: sec,
-          complete: () => { turning = { to: 0, done }; scene.requestRender(); },
+          complete: () => { if (me !== flySeq) return; turning = { to: 0, done }; scene.requestRender(); },
           cancel: done
         }), 0);
       }
@@ -961,7 +992,8 @@
   function setDownBtn(on) { downBtn.classList.toggle("on", on); downBtn.setAttribute("aria-pressed", on); }
   function flyView(destination, heading, pitch, sec = 3) {
     flying = true;
-    const done = () => setTimeout(() => { flying = false; if (follow) startFollow(); }, 0);
+    const me = ++flySeq;
+    const done = () => setTimeout(() => { if (me !== flySeq) return; flying = false; if (follow) startFollow(); }, 0);
     camera.flyTo({ destination, orientation: { heading, pitch, roll: 0 }, duration: sec, complete: done, cancel: done });
   }
   downBtn.onclick = async () => {
@@ -1215,7 +1247,7 @@
         let next = 0;
         const worker = async () => { while (next < inJp.length) { const p = inJp[next++]; const e = await elevation(p.lon, p.lat); set(p, (e ?? 0) + geoidAt(p.lon, p.lat)); } };
         const jobs = [worker(), worker(), worker(), worker()];
-        if (out.length) jobs.push(Promise.race([scene.sampleHeightMostDetailed(out.map((p) => Cesium.Cartographic.fromDegrees(p.lon, p.lat))).then((r) => r.map((x) => x.height)), new Promise((_, no) => setTimeout(no, 3000))])
+        if (out.length) jobs.push(Promise.race([scene.sampleHeightMostDetailed(out.map((p) => Cesium.Cartographic.fromDegrees(p.lon, p.lat)), pinEnts()).then((r) => r.map((x) => x.height)), new Promise((_, no) => setTimeout(no, 3000))])
           .then((hs) => out.forEach((p, i) => set(p, hs[i] ?? 0)), () => out.forEach((p) => set(p, 0))));
         await Promise.all(jobs);
         scene.requestRender();
@@ -1387,7 +1419,7 @@
   // 再生：いまの位置から1番の点の上空へ飛び、順に最後の点まで飛んで止まる
   const sampleGround = (lon, lat) => {
     const c = Cesium.Cartographic.fromDegrees(lon, lat);
-    return reliefOn && scene.globe ? scene.globe.getHeight(c) : tileset && tileset.show && scene.sampleHeightSupported ? scene.sampleHeight(c) : undefined;
+    return reliefOn && scene.globe ? scene.globe.getHeight(c) : tileset && tileset.show && scene.sampleHeightSupported ? scene.sampleHeight(c, pinEnts()) : undefined;
   };
   // ピンの高さを、読み込み済みの3D地図（起伏モードは地形）の表面に合わせ直す。近づくと地図が細かくなって表面が変わるため、0.4秒おきに最大12本ずつ測る。
   // ただし、飛行中と地図の読み込み中は測らない（梢と地面などで数mずつ値が揺れ、ピンが上下に動いて見えるため）。10m以上違うときだけ、約0.4秒かけてなめらかに動かす
