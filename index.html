@@ -1122,6 +1122,43 @@
     const tau = t - T0, r = Math.min(2, Tc / 2), v = tbl.L / (Tc - r / 2), f = (x) => x * x * x - x * x * x * x / 2;
     return rtCourseU(tbl, tau <= Tc - r ? v * tau : tbl.L - v * r * f((Tc - tau) / r));
   }
+  // 曲がり角での減速：コース（長さの表 tbl）に沿って各所の速さを決め、そこを通る時刻の表 T を作る。
+  // 基準の速さは rtU と同じ（減速がなければ Tc 秒で回る）。向きの変わり方（前後 W m でならす）が毎秒 wmax（ラジアン）を超える所は速さを落とす。
+  // 加速は基準の速さの3分の1（毎秒）、減速は最後の約2秒と同じ強さ。最後の点で止まる。total：コースにかかる秒数
+  function rtSpeedPlan(P, tbl, Tc, wmax, W) {
+    const N = tbl.us.length, ds = tbl.ds, r = Math.min(2, Tc / 2);
+    if (N < 2 || !(Tc > 0) || !(tbl.L > 1)) return null;
+    const vb = tbl.L / (Tc - r / 2), A1 = vb / 3, A2 = vb / r;
+    const hs = tbl.us.map((u) => rtHeading(P, u));
+    for (let i = 1; i < N; i++) if (hs[i] === null) hs[i] = hs[i - 1];
+    for (let i = N - 2; i >= 0; i--) if (hs[i] === null) hs[i] = hs[i + 1];
+    const turn = hs.map((h, i) => i && h !== null && hs[i - 1] !== null ? Math.abs(rtTurn(0, h - hs[i - 1], 1)) : 0);
+    const v = new Array(N);
+    let a = 0, b = 0, sum = 0;
+    for (let i = 0; i < N; i++) {   // 前後 W m の間に回る角度 ÷ 2W ＝ 1mあたりの向きの変わり方
+      while (b < N && ds[b] <= ds[i] + W) sum += turn[b++];
+      while (ds[a] < ds[i] - W) sum -= turn[a++];
+      const k = sum / (2 * W);
+      v[i] = k > 0 ? Math.min(vb, wmax / k) : vb;
+    }
+    v[0] = 0; v[N - 1] = 0;   // 最初の点でいったん止まり（そこまでの向きとコースの向きが違っても、回る間ができる）、最後の点で止まる
+    for (let i = 1; i < N; i++) v[i] = Math.min(v[i], Math.sqrt(v[i - 1] ** 2 + 2 * A1 * (ds[i] - ds[i - 1])));
+    for (let i = N - 2; i >= 0; i--) v[i] = Math.min(v[i], Math.sqrt(v[i + 1] ** 2 + 2 * A2 * (ds[i + 1] - ds[i])));
+    const T = [0];
+    for (let i = 1; i < N; i++) T.push(T[i - 1] + (ds[i] - ds[i - 1]) / Math.max((v[i] + v[i - 1]) / 2, 1e-3));
+    return { T, total: T[N - 1] };
+  }
+  // 時刻 t（秒）から位置 u（曲がり角で減速するとき）。最初の区間（T0 秒）は、なめらかに加速して、最初の点でなめらかに止まる。sp：rtSpeedPlan の結果
+  function rtUPlan(t, n, T0, sp, tbl) {
+    if (t <= 0) return 0;
+    if (t >= T0 + sp.total) return n;
+    if (t < T0) { const x = t / T0; return 3 * x * x - 2 * x * x * x; }
+    const tau = t - T0, T = sp.T;
+    let lo = 0, hi = T.length - 1;
+    while (hi - lo > 1) { const m = (lo + hi) >> 1; if (T[m] <= tau) lo = m; else hi = m; }
+    const w = T[hi] - T[lo];
+    return tbl.us[lo] + (w > 0 ? (tau - T[lo]) / w : 0) * (tbl.us[hi] - tbl.us[lo]);
+  }
   // 全体の時間（秒）：最初の区間 T0 ＋ コース Tc（点が1個のときはコースなし）
   function rtTotalSec(n, Tc, T0) { return n > 0 ? T0 + (n > 1 ? Tc : 0) : 0; }
   // 長さと速さの言い方
@@ -1134,9 +1171,11 @@
   // 向きの予定表：飛ぶ前に、全行程の進行方向を0.1秒刻みで並べ、前後あわせて w 秒の範囲でならす。角の手前から回り始め、角のところで半分、過ぎてから残りを回るので、遅れや先回りで真横を向くのを抑える
   // U：時刻→位置 u の関数、tot：全体の秒数
   function rtAimPlan(P, U, tot, w) {
-    const step = 0.1, n = Math.max(1, Math.ceil(tot / step)), raw = [];
+    const step = 0.1, n = Math.max(1, Math.ceil(tot / step)), raw = [], hh = [];
+    for (let i = 0; i <= n; i++) hh.push(rtHeading(P, U(Math.min(i * step, tot))));
+    const h0 = hh.find((h) => h !== null) ?? 0;   // 動き出す前（今いる所が1番の点と同じなど）は、最初に進む向きを使う（北にしない）
     for (let i = 0; i <= n; i++) {
-      const h = rtHeading(P, U(Math.min(i * step, tot))), p = raw[i - 1] ?? 0;
+      const h = hh[i], p = i ? raw[i - 1] : h0;
       raw.push(h === null ? p : i ? rtTurn(p, h, 1) : h);   // 近い回り方でつなぐ（360°の境目で飛ばないように）
     }
     const m = Math.max(1, Math.round(w / step / 4));
@@ -1208,6 +1247,8 @@
   const rtEnts = [], rtImgs = new Map();
   let rtAim = "smooth";   // 向きの決め方：follow（進行方向）／smooth（なめらか。進行方向を長めにならす）／fixed（飛び始めの向きのまま）
   const RT_AIM_SEC = { follow: 4, smooth: 6 };   // 進行方向をならす秒数（前後あわせて）
+  const RT_SLOW_TURN = 30 * Math.PI / 180, RT_SLOW_W = 50;   // 曲がり角での減速：向きの変わり方を毎秒30°まで（前後50mでならして測る）。向き「固定」では減速しない
+  const rtSlows = () => !!RT_AIM_SEC[rtAim];
   const RT_AIM_NOTE = {
     follow: "曲線の進行方向に合わせます。点が蛇行していると、左右に振れます。",
     smooth: "進行方向を、長めの時間でならして向きます。左右の振れが小さくなりますが、進行方向からは少し外れます。",
@@ -1231,6 +1272,18 @@
   function rtLen(from) {
     const k = rtVer + ":" + from;
     if (!rtLenMemo.has(k)) { if (rtLenMemo.size > 20) rtLenMemo.clear(); rtLenMemo.set(k, rtPathLength(rtPts.slice(from))); }
+    return rtLenMemo.get(k);
+  }
+  // パネルに出す時間：from 番目の点から最後の点までを Tc 秒の基準で回るとき、曲がり角での減速を含めて何秒かかるか（減速しないときは Tc）
+  function rtCourseSec(from, Tc) {
+    if (!rtSlows() || !(Tc > 0) || rtPts.length - from < 2) return Tc;
+    const k = rtVer + ":" + from + ":" + Tc + ":slow";
+    if (!rtLenMemo.has(k)) {
+      if (rtLenMemo.size > 20) rtLenMemo.clear();
+      const list = rtPts.slice(from), o = { lon: list[0].lon, lat: list[0].lat }, P = list.map((p) => rtToXY(p.lon, p.lat, o));
+      const sp = rtSpeedPlan(P, rtArcTable(P, 0), Tc, RT_SLOW_TURN, RT_SLOW_W);
+      rtLenMemo.set(k, sp ? sp.total : Tc);
+    }
     return rtLenMemo.get(k);
   }
   // 番号つきの赤いピンの絵（通常のピンと同じ形）
@@ -1357,7 +1410,8 @@
     let Tc = 0;
     if (n >= 2) Tc = !resumed ? rtSec : (n - rtResume >= 2 && Lf > 1 ? rtLen(rtResume) * rtSec / Lf : 0);
     $("rtSpeed").textContent = Lf > 1 ? "コースの長さ 約 " + rtDist(Lf) + "／速さ 約 " + Math.round(Lf / rtSec) + " m/秒（時速 約 " + Math.round(Lf / rtSec * 3.6) + " km）" : "";
-    $("rtTotal").textContent = n ? (resumed ? "残りは約 " : "全体で約 ") + rtTime(rtTotalSec(n, Tc, RT_FIRST_SEC)) + "（最初の " + RT_FIRST_SEC + " 秒は、そこまでの移動）" : "点を打つと、全体の時間が出ます。";
+    const Ts = n >= 2 ? rtCourseSec(resumed ? rtResume : 0, Tc) : Tc, slow = Ts > Tc + 0.5;   // 曲がり角で減速する分を含めた時間
+    $("rtTotal").textContent = n ? (resumed ? "残りは約 " : "全体で約 ") + rtTime(rtTotalSec(n, Ts, RT_FIRST_SEC)) + "（" + (slow ? "曲がり角での減速を含む。" : "") + "最初の " + RT_FIRST_SEC + " 秒は、そこまでの移動）" : "点を打つと、全体の時間が出ます。";
     rtPlay.textContent = rt ? "■ 停止" : rtDone ? "▶ もう一度" : rtResume !== null ? "▶ 続きから" : "▶ 再生";
     $("rtRestartRow").hidden = !(rtResume !== null && !rt);
     rtPlay.classList.toggle("on", !!rt);
@@ -1534,7 +1588,9 @@
     me.tbl = rtArcTable(me.P, 1);
     const Lf = rtLen(0);
     me.Tc = me.n > 1 && me.tbl.L > 1 && Lf > 1 ? me.tbl.L * rtSec / Lf : 0;
-    me.tot = rtTotalSec(me.n, me.Tc, RT_FIRST_SEC);
+    // 向きが「進行方向」「なめらか」のときは、曲がり角で減速する（向きが回りきれず、横を向いたまま進むのを防ぐ）。その分、全体の時間は延びる
+    me.sp = rtSlows() && me.n > 1 && me.Tc > 0 ? rtSpeedPlan(me.P, me.tbl, me.Tc, RT_SLOW_TURN, RT_SLOW_W) : null;
+    me.tot = me.sp ? RT_FIRST_SEC + me.sp.total : rtTotalSec(me.n, me.Tc, RT_FIRST_SEC);
     me.t = 0; me.acc = 0.1; me.g = g0; me.hd = camera.heading; me.plans = {}; me.pitch = camera.pitch;
     me.ready = true;
     toast("ルートを飛びます（全体で約 " + rtTime(me.tot) + "）。触れると止まります。", 2000);
@@ -1543,7 +1599,7 @@
   function stepRoute(dt) {
     const r = rt;
     r.t = Math.min(r.t + dt, r.tot);
-    const U = (t) => rtU(t, r.n, RT_FIRST_SEC, r.Tc, r.tbl), u = U(r.t);
+    const U = (t) => r.sp ? rtUPlan(t, r.n, RT_FIRST_SEC, r.sp, r.tbl) : rtU(t, r.n, RT_FIRST_SEC, r.Tc, r.tbl), u = U(r.t);
     r.u = u;
     const xy = rtPos(r.P, u), ll = rtFromXY(xy[0], xy[1], r.o);
     r.acc += dt;
