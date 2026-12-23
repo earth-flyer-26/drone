@@ -1123,10 +1123,22 @@
     const n = P.length - 1, a = rtPos(P, u - 0.02), b = rtPos(P, u + 0.02);
     return Math.hypot(b[0] - a[0], b[1] - a[1]) < 1e-6 ? null : Math.atan2(b[0] - a[0], b[1] - a[1]);
   }
-  // 「なめらか」の向き：いまの位置 a から、少し先の位置 b の方位（北から時計回りのラジアン）。5m未満しか離れていなければ null
-  function rtAimHeading(a, b) { return Math.hypot(b[0] - a[0], b[1] - a[1]) < 5 ? null : Math.atan2(b[0] - a[0], b[1] - a[1]); }
-  // 先読みの秒数：4秒、または500m先（遅いときは長く先を見て、振れを抑える）の長い方
-  function rtLook(v) { return v > 0 ? Math.max(4, 500 / v) : 4; }
+  // 向きの予定表：飛ぶ前に、全行程の進行方向を0.1秒刻みで並べ、前後あわせて w 秒の範囲でならす。角の手前から回り始め、角のところで半分、過ぎてから残りを回るので、遅れや先回りで真横を向くのを抑える
+  // U：時刻→位置 u の関数、tot：全体の秒数
+  function rtAimPlan(P, U, tot, w) {
+    const step = 0.1, n = Math.max(1, Math.ceil(tot / step)), raw = [];
+    for (let i = 0; i <= n; i++) {
+      const h = rtHeading(P, U(Math.min(i * step, tot))), p = raw[i - 1] ?? 0;
+      raw.push(h === null ? p : i ? rtTurn(p, h, 1) : h);   // 近い回り方でつなぐ（360°の境目で飛ばないように）
+    }
+    const m = Math.max(1, Math.round(w / step / 4));
+    const smooth = (a) => { const at = (i) => a[Math.min(Math.max(i, 0), n)]; let s = 0; for (let j = -m; j <= m; j++) s += at(j); return a.map((_, i) => { const v = s / (2 * m + 1); s += at(i + m + 1) - at(i - m); return v; }); };
+    return { step, hs: smooth(smooth(raw)) };
+  }
+  function rtPlanAt(plan, t) {
+    const x = Math.min(Math.max(t / plan.step, 0), plan.hs.length - 1), i = Math.min(Math.floor(x), plan.hs.length - 2);
+    return plan.hs[i] + (plan.hs[i + 1] - plan.hs[i]) * (x - i);
+  }
   // 向きを目標へ少しずつ寄せる（k は 0〜1。近い回り方で）
   // maxStep（ラジアン）を渡すと、1回に回る角度の上限になる（大きく向きを変えるときも、一気に回らない）
   function rtTurn(h, target, k, maxStep) {
@@ -1186,10 +1198,11 @@
   const rtNearIdx = (x) => RT_TIMES.reduce((b, v, i) => Math.abs(v - x) < Math.abs(RT_TIMES[b] - x) ? i : b, 0);
   let rtAgl = 150, rtSec = 60, rtUndo = null;   // 飛ぶ高さ（地面から）／コース全体の時間（1番の点から最後の点まで。秒）／「反映」の直前の状態
   const rtEnts = [], rtImgs = new Map();
-  let rtAim = "smooth";   // 向きの決め方：follow（進行方向）／smooth（なめらか。少し先を向く）／fixed（飛び始めの向きのまま）
+  let rtAim = "smooth";   // 向きの決め方：follow（進行方向）／smooth（なめらか。進行方向を長めにならす）／fixed（飛び始めの向きのまま）
+  const RT_AIM_SEC = { follow: 4, smooth: 6 };   // 進行方向をならす秒数（前後あわせて）
   const RT_AIM_NOTE = {
     follow: "曲線の進行方向に合わせます。点が蛇行していると、左右に振れます。",
-    smooth: "少し先の位置の方を向きます。左右の振れが小さくなりますが、進行方向からは少し外れます。",
+    smooth: "進行方向を、長めの時間でならして向きます。左右の振れが小さくなりますが、進行方向からは少し外れます。",
     fixed: "飛び始めの向きのままです。進行方向とは無関係に飛びます。"
   };
   const RT_AIM_NAME = { follow: "進行方向", smooth: "なめらか", fixed: "固定" };
@@ -1260,36 +1273,67 @@
   function rtSyncText(force) { if (!$("rtBulk").hidden && (force || document.activeElement !== rtText)) rtText.value = rtList(); }
   // 座標の一覧（1行に1地点：番号の丸・座標・＋・×）。点が増減・入れ替わったときに作り直す（座標を直しただけのときは、入力中の欄を壊さないよう作り直さない）
   const rtFmt = (p) => p.lat.toFixed(6) + ", " + p.lon.toFixed(6);
+  // rtNew：＋で足した、まだ座標の入っていない行の位置（なければ null）。座標が入るまでは点にしない（ピン・コース・保存に含めない）
+  let rtNew = null;
   function rtRenderRows() {
+    if (rtNew !== null) { rtNew = null; rtMsg.textContent = ""; }   // 空の行がなくなるので、「座標を入れてください」も消す
     if ($("rtList").hidden) return;
     const box = $("rtRows"); box.textContent = "";
-    rtPts.forEach((p, i) => {
-      const row = document.createElement("div"); row.className = "rrow";
-      const num = document.createElement("span"); num.className = "rnum"; num.textContent = i + 1;
-      const inp = document.createElement("input"); inp.type = "text"; inp.className = "rco"; inp.value = rtFmt(p); inp.spellcheck = false; inp.autocomplete = "off"; inp.dataset.i = i; inp.setAttribute("aria-label", (i + 1) + "番の座標");
-      const add = document.createElement("button"); add.type = "button"; add.textContent = "＋"; add.dataset.k = "add"; add.dataset.i = i; add.setAttribute("aria-label", (i + 1) + "番の次に点を足す"); add.title = (i + 1) + "番の次に点を足す";
-      const del = document.createElement("button"); del.type = "button"; del.textContent = "×"; del.dataset.k = "del"; del.dataset.i = i; del.setAttribute("aria-label", (i + 1) + "番の点を消す"); del.title = (i + 1) + "番の点を消す";
-      row.append(num, inp, add, del); box.append(row);
+    rtPts.forEach((p) => box.append(rtRow(rtFmt(p))));
+    rtNumber(); rtLock();
+  }
+  function rtRow(v) {
+    const row = document.createElement("div"); row.className = "rrow";
+    const num = document.createElement("span"); num.className = "rnum";
+    const inp = document.createElement("input"); inp.type = "text"; inp.className = "rco"; inp.value = v; inp.spellcheck = false; inp.autocomplete = "off";
+    const add = document.createElement("button"); add.type = "button"; add.textContent = "＋"; add.dataset.k = "add";
+    const del = document.createElement("button"); del.type = "button"; del.textContent = "×"; del.dataset.k = "del";
+    row.append(num, inp, add, del); return row;
+  }
+  // 行に番号と説明を付け直す。空の行は「新」とし、番号に数えない（地図のピンの番号と合わせるため）
+  function rtNumber() {
+    let i = 0;
+    [...$("rtRows").children].forEach((row, k) => {
+      const [num, inp, add, del] = row.children, isNew = k === rtNew, n = i + 1;
+      num.textContent = isNew ? "新" : n;
+      inp.dataset.i = isNew ? "new" : i; inp.placeholder = isNew ? "緯度, 経度" : ""; inp.setAttribute("aria-label", isNew ? "足す点の座標" : n + "番の座標");
+      add.dataset.i = i; add.style.visibility = isNew ? "hidden" : ""; add.title = n + "番の次に点を足す"; add.setAttribute("aria-label", add.title);
+      del.dataset.i = isNew ? "new" : i; del.title = isNew ? "足すのをやめる" : n + "番の点を消す"; del.setAttribute("aria-label", del.title);
+      if (!isNew) i++;
     });
-    rtLock();
   }
   // 再生中は、一覧の編集を使えなくする
   function rtLock() { $("rtList").querySelectorAll("#rtRows input, #rtRows button, #rtAddHead").forEach((e) => { e.disabled = !!rt; }); }
-  // at 番目（0始まり）に点を足す。途中は前後の真ん中、最後の後ろは最後の点と同じ、先頭は今の1番と同じ（点がなければ今のカメラの位置）
+  // at 番目（0始まり）に空の行を足す。座標が入ったら点になる（点が1つもなければ、今のカメラの位置を点にする）
   function rtInsert(at) {
     if (rtBusy()) return;
     if (rtPts.length >= RT_MAX) { toast("点は" + RT_MAX + "個までです。", 1500); return; }
-    let np;
-    if (!rtPts.length) { const c = camera.positionCartographic; np = { lon: R(c.longitude), lat: R(c.latitude) }; }
-    else if (at <= 0) np = { lon: rtPts[0].lon, lat: rtPts[0].lat, h: rtPts[0].h };
-    else if (at >= rtPts.length) { const q = rtPts[rtPts.length - 1]; np = { lon: q.lon, lat: q.lat, h: q.h }; }
-    else { const a = rtPts[at - 1], b = rtPts[at]; np = { lon: (a.lon + b.lon) / 2, lat: (a.lat + b.lat) / 2, h: a.h !== undefined && b.h !== undefined ? (a.h + b.h) / 2 : undefined }; }
     at = Math.min(Math.max(at, 0), rtPts.length);
-    rtPts.splice(at, 0, np);
-    rtMsg.textContent = (at + 1) + "番に点を足しました。座標を直してください。";
-    rtChanged();
+    if (!rtPts.length) {
+      const c = camera.positionCartographic; rtPts.push({ lon: R(c.longitude), lat: R(c.latitude) });
+      rtMsg.textContent = "1番に点を足しました。座標を直してください。";
+      rtChanged();
+    } else {
+      rtRenderRows();   // 空の行は1つだけ（前に足した空の行は消す）
+      const box = $("rtRows"); box.insertBefore(rtRow(""), box.children[at] || null);
+      rtNew = at; rtNumber();
+      rtMsg.textContent = (at + 1) + "番に足す座標を入れてください。";
+    }
     const inp = $("rtRows").querySelectorAll("input.rco")[at];
     if (inp) { inp.focus(); inp.select(); inp.scrollIntoView({ block: "nearest" }); }
+  }
+  // 空の行に座標が入ったら、点にする。行は作り直さない（続けて押したボタンが効かなくなるため）
+  function rtFillNew(inp) {
+    if (!inp.value.trim()) return;
+    if (rtBusy()) { inp.value = ""; toast("飛行中は足せません。", 1500); return; }
+    const at = rtNew, r = rtParse(inp.value);
+    if (r.bad.length || r.pts.length !== 1) { rtMsg.textContent = "足す点の座標が読めません。"; return; }
+    if (rtPts.length >= RT_MAX) { toast("点は" + RT_MAX + "個までです。", 1500); return; }
+    const q = r.pts[0];
+    rtPts.splice(at, 0, { lon: q.lon, lat: q.lat }); rtNew = null;
+    inp.value = rtFmt(q); rtNumber();
+    rtMsg.textContent = (at + 1) + "番に点を足しました。" + (r.swapped.length ? "緯度と経度を入れ替えて読みました。" : "");
+    rtChanged(true);
   }
   // 画面の表示を、今の状態に合わせる
   function rtUi() {
@@ -1377,6 +1421,7 @@
   $("rtRows").addEventListener("keydown", (e) => { if (e.key === "Enter" && e.target.classList.contains("rco")) e.target.blur(); });
   $("rtRows").addEventListener("change", (e) => {
     const inp = e.target; if (!inp.classList.contains("rco")) return;
+    if (inp.dataset.i === "new") { rtFillNew(inp); return; }
     const i = +inp.dataset.i, p = rtPts[i]; if (!p) return;
     if (rtBusy()) { inp.value = rtFmt(p); return; }
     const r = rtParse(inp.value);
@@ -1390,6 +1435,7 @@
   });
   $("rtRows").addEventListener("click", (e) => {
     const b = e.target.closest("button"); if (!b) return;
+    if (b.dataset.i === "new") { rtMsg.textContent = ""; rtRenderRows(); return; }   // 足すのをやめる
     const i = +b.dataset.i;
     if (b.dataset.k === "del") rtRemove(i); else if (b.dataset.k === "add") rtInsert(i + 1);
   });
@@ -1474,7 +1520,7 @@
     const Lf = rtLen(0);
     me.Tc = me.n > 1 && me.tbl.L > 1 && Lf > 1 ? me.tbl.L * rtSec / Lf : 0;
     me.tot = rtTotalSec(me.n, me.Tc, RT_FIRST_SEC);
-    me.t = 0; me.acc = 0.1; me.g = g0; me.hd = camera.heading; me.pitch = camera.pitch;
+    me.t = 0; me.acc = 0.1; me.g = g0; me.hd = camera.heading; me.plans = {}; me.pitch = camera.pitch;
     me.ready = true;
     toast("ルートを飛びます（全体で約 " + rtTime(me.tot) + "）。触れると止まります。", 2000);
   }
@@ -1491,14 +1537,10 @@
       const xa = rtPos(r.P, U(Math.min(r.t + 0.7, r.tot))), la = rtFromXY(xa[0], xa[1], r.o);
       r.g = rtGround(sampleGround(ll[0], ll[1]), sampleGround(la[0], la[1]), r.g);
     }
-    // 向き：進行方向（接線）に追従／なめらか（少し先の位置の方を、ゆっくり向く）／固定（飛び始めのまま）
-    if (rtAim === "follow") {
-      const hd = rtHeading(r.P, u);
-      if (hd !== null) r.hd = rtTurn(r.hd, hd, Math.min(1, dt * 2.5), dt * RT_TURN_MAX);
-    } else if (rtAim === "smooth") {
-      const ua = U(Math.min(r.t + rtLook(r.Tc > 0 ? r.tbl.L / r.Tc : 0), r.tot)), xa2 = rtPos(r.P, ua);
-      const hd = rtAimHeading(xy, xa2) ?? rtHeading(r.P, u);
-      if (hd !== null) r.hd = rtTurn(r.hd, hd, Math.min(1, dt * 1.5), dt * RT_TURN_MAX);
+    // 向き：進行方向／なめらか（どちらも予定表どおり。ならす長さが違う）／固定（飛び始めのまま）。回す速さには上限がある
+    if (RT_AIM_SEC[rtAim]) {
+      const plan = r.plans[rtAim] ||= rtAimPlan(r.P, U, r.tot, RT_AIM_SEC[rtAim]);
+      r.hd = rtTurn(r.hd, rtPlanAt(plan, r.t), 1, dt * RT_TURN_MAX * Math.min(1, 0.1 + r.t));   // 飛び始めは、約1秒かけて回り始める
     }
     const h = rtClimb(camera.positionCartographic.height, r.g + r.agl, dt);
     camera.setView({ destination: Cesium.Cartesian3.fromDegrees(ll[0], ll[1], h), orientation: { heading: r.hd, pitch: r.pitch, roll: 0 } });
