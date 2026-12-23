@@ -1503,6 +1503,13 @@
   async function startRoute(fromFirst) {
     if (flying) { toast("飛行中は再生できません。", 1500); return; }
     if (!rtPts.length) return;
+    // スマホ（狭い画面）では、飛び始める前にパネルを見出しの1行にたたむ（再生中は地図に触れると止まるため、触れずにたためるように）
+    if (!rtPanel.hidden && innerWidth <= 700) {
+      const a = document.activeElement;
+      if (a && rtPanel.contains(a)) a.blur();   // 直しかけの座標を反映してから
+      for (const [box, btn] of [["rtList", "rtListBtn"], ["rtSet", "rtSetBtn"], ["rtHelp", "rtHelpBtn"]]) if (!$(box).hidden) $(btn).click();   // 「▸ ルート」で戻すときは小さい形に
+      rtMini(true);
+    }
     if (fromFirst || rtResume === null || rtResume >= rtPts.length) rtResume = null;
     const k0 = rtResume ?? 0;   // 続きから再生するときは、止めたときの「次の点」から
     stopOrbit();
