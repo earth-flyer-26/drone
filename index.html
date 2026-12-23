@@ -1046,7 +1046,12 @@
     if (!p) { toast("ここにはピンを立てられません。", 1500); return; }
     const c = Cesium.Cartographic.fromCartesian(p);
     const lon = R(c.longitude), lat = R(c.latitude);
-    if (routeMode) { rtAdd(lon, lat, c.height); return; }   // ルート作成中は、通常のピンではなく点を足す
+    if (routeMode) {
+      // ＋で足した空の行（「新」）があれば、その行に長押しした地点の座標を入れて、その番号の点にする
+      const ni = rtNew !== null && $("rtRows").querySelector('input.rco[data-i="new"]');
+      if (ni) { ni.value = lat.toFixed(6) + ", " + lon.toFixed(6); rtFillNew(ni); return; }
+      rtAdd(lon, lat, c.height); return;   // ルート作成中は、通常のピンではなく点を足す
+    }
     setPin(lon, lat, lat.toFixed(6) + ", " + lon.toFixed(6), c.height);
   });
 
@@ -1320,7 +1325,7 @@
       rtRenderRows();   // 空の行は1つだけ（前に足した空の行は消す）
       const box = $("rtRows"); box.insertBefore(rtRow(""), box.children[at] || null);
       rtNew = at; rtNumber();
-      rtMsg.textContent = (at + 1) + "番に足す座標を入れてください。";
+      rtMsg.textContent = (at + 1) + "番に足す座標を入れるか、地図を長押し（パソコンはダブルクリック）して選んでください。";
     }
     const inp = $("rtRows").querySelectorAll("input.rco")[at];
     if (inp) { inp.focus(); inp.select(); inp.scrollIntoView({ block: "nearest" }); }
@@ -1583,8 +1588,18 @@
     placeRoute();
   }
   $("rtMiniBtn").onclick = () => rtMini(false);
+  // 触れた瞬間に、座標の欄にカーソルがあったか（地図に触れると、CesiumJS がこちらより先にカーソルを外すため、いちばん先に受け取る段階で記録する）
+  let rtEditing = false;
+  document.addEventListener("pointerdown", () => { const f = document.activeElement; rtEditing = !!(f && f.classList && f.classList.contains("rco")); }, true);
   function rtFold() {
     if (rtPanel.hidden || innerWidth > 700) return;
+    if (rtNew !== null) return;   // ＋で足した空の行（「新」）がある間は、たたまない（地図を動かして場所を探し、長押しで選べるように）
+    if (rtEditing) {   // 座標を直している途中なら、反映するだけで、たたまない
+      rtEditing = false;
+      const f = document.activeElement;
+      if (f && f.classList && f.classList.contains("rco")) f.blur();
+      return;
+    }
     if ($("rtList").hidden && $("rtSet").hidden && $("rtHelp").hidden) { if (!rtPanel.classList.contains("mini")) rtMini(true); return; }
     if (!$("rtList").hidden && !$("rtBulk").hidden && rtText.value !== rtList()) return;   // 貼り付けて、まだ反映していない文があるときは閉じない
     const a = document.activeElement;
