@@ -143,6 +143,8 @@
   /* 高さの低い画面（スマホの横向き）では、説明の文を省いて、ボタンと設定を見えやすくする */
   @media (max-height: 500px) { .rpanel .hint { display: none; } }
   body.routing #help { display: none; }   /* パソコンの操作の説明は、ルートのパネルと重なるので、作成中は隠す */
+  /* ルートの再生中は、操作のボタン類を見えなくする（場所は空けたまま。ルートのパネル・コンパス・出典は残す） */
+  body.rtplay #top > :not(#instr), body.rtplay #side, body.rtplay #stick, body.rtplay #tilt, body.rtplay #pad, body.rtplay #help { visibility: hidden; }
   #addr { left: 50%; transform: translateX(-50%); bottom: calc(176px + env(safe-area-inset-bottom, 0px)); padding: 4px 12px; font-size: 13px; white-space: nowrap; max-width: calc(100vw - 32px); box-sizing: border-box; overflow: hidden; text-overflow: ellipsis; pointer-events: none; }
   /* 横向きのスマホなど高さが低い画面では、右側の縦並びを詰めて右下の操作ボタンと重ならないようにする */
   @media (max-height: 420px) { #side { gap: 6px; } #side .btn { height: 36px; } }
@@ -1401,6 +1403,7 @@
     const n = rtPts.length;
     rtEnts.forEach((e) => { e.show = !rt; });   // 飛行中はピンを隠す（欠け・浮き・動きが目立つため）。止まる・飛び終えると、また表示する
     $("gauges").hidden = !!rt;   // 再生中は、海抜・傾き・対地の箱も隠す。止まる・飛び終えると、また表示する
+    document.body.classList.toggle("rtplay", !!rt);   // 再生中は、ボタン類を見えなくする（上の CSS）
     scene.requestRender();
     $("rtCount").textContent = "点 " + n + "／" + RT_MAX;
     $("rtAglVal").textContent = rtAgl + " m"; $("rtSecVal").textContent = rtTime(rtSec);
