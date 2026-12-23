@@ -108,6 +108,9 @@
   .rhead h2 { font-size: 15px; font-weight: 600; margin: 0; flex: 1; }
   .rhead span { font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
   .rhead button { width: 30px; height: 30px; padding: 0; border-radius: 8px; font-size: 16px; }
+  /* 見出し1行だけの形（スマホで、小さい形のときにもう一度地図かスティックに触れたとき）。「▸ ルート」で小さい形に戻す */
+  .rhead #rtMiniBtn { flex: 1; width: auto; text-align: left; padding: 0 8px; font-size: 15px; font-weight: 600; }
+  .rpanel:not(.mini) #rtMiniBtn, .rpanel.mini .rhead h2, .rpanel.mini #rtHelpBtn, .rpanel.mini > :not(.rhead) { display: none !important; }
   .rbtns { display: flex; gap: 6px; margin-top: 10px; }
   .rbtns button { flex: 1; height: 36px; padding: 0 6px; white-space: nowrap; font-size: 13px; }
   .rbtns button:disabled { opacity: 0.35; }
@@ -253,7 +256,7 @@
 </div>
 
 <div id="routePanel" class="hud panel rpanel" hidden>
-  <div class="rhead"><h2>ルート</h2><span id="rtCount">点 0／200</span><button id="rtHelpBtn" type="button" aria-label="使い方を表示" aria-expanded="false">？</button><button id="rtClose" type="button" aria-label="ルートを閉じる">×</button></div>
+  <div class="rhead"><h2>ルート</h2><button id="rtMiniBtn" type="button" aria-label="ルートのパネルを広げる" aria-expanded="false">▸ ルート</button><span id="rtCount">点 0／200</span><button id="rtHelpBtn" type="button" aria-label="使い方を表示" aria-expanded="false">？</button><button id="rtClose" type="button" aria-label="ルートを閉じる">×</button></div>
   <div class="rbtns"><button id="rtPlay" type="button">▶ 再生</button><button id="rtPop" type="button">1つ戻す</button><button id="rtClear" type="button">全部消す</button></div>
   <div class="rbtns" id="rtRestartRow" hidden><button id="rtRestart" type="button">最初から</button></div>
   <div id="rtHelp" hidden>
@@ -1565,9 +1568,17 @@
     // スマホ（狭い画面）では、地図に点を打てるよう、画面の約45%までにする。超える分はパネルの中でスクロール
     rtPanel.style.maxHeight = innerWidth <= 700 ? "min(45dvh, calc(100dvh - " + (top + 12) + "px))" : "calc(100dvh - " + (top + 12) + "px)";
   }
-  // スマホ（狭い画面）で地図かスティックに触れたら、開いている一覧・設定・使い方を閉じて、パネルを小さい形に戻す（地図に点を打てるように）
+  // スマホ（狭い画面）で地図かスティックに触れたら、開いている一覧・設定・使い方を閉じて、パネルを小さい形に戻す（地図に点を打てるように）。
+  // 何も開いていない小さい形のときに触れたら、見出しの1行だけにする（「▸ ルート」で小さい形に戻す）
+  function rtMini(on) {
+    rtPanel.classList.toggle("mini", on);
+    $("rtMiniBtn").setAttribute("aria-expanded", !on);
+    placeRoute();
+  }
+  $("rtMiniBtn").onclick = () => rtMini(false);
   function rtFold() {
     if (rtPanel.hidden || innerWidth > 700) return;
+    if ($("rtList").hidden && $("rtSet").hidden && $("rtHelp").hidden) { if (!rtPanel.classList.contains("mini")) rtMini(true); return; }
     if (!$("rtList").hidden && !$("rtBulk").hidden && rtText.value !== rtList()) return;   // 貼り付けて、まだ反映していない文があるときは閉じない
     const a = document.activeElement;
     if (a && rtPanel.contains(a)) a.blur();   // 直しかけの座標を、閉じる前に反映する
@@ -1582,6 +1593,7 @@
     document.body.classList.add("routing");
     if (pin) pin.show = false;
     rtPanel.hidden = false;
+    rtPanel.classList.remove("mini"); $("rtMiniBtn").setAttribute("aria-expanded", "true");   // 開くときは小さい形から
     rtDraw(); rtUi(); rtRenderRows(); rtSyncText(true); placeRoute(); rtFillHeights();
     toast("ルート作成：地図を長押し（パソコンはダブルクリック）すると点が増えます。", 2500);
   }
