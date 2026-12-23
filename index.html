@@ -1400,6 +1400,7 @@
   function rtUi() {
     const n = rtPts.length;
     rtEnts.forEach((e) => { e.show = !rt; });   // 飛行中はピンを隠す（欠け・浮き・動きが目立つため）。止まる・飛び終えると、また表示する
+    $("gauges").hidden = !!rt;   // 再生中は、海抜・傾き・対地の箱も隠す。止まる・飛び終えると、また表示する
     scene.requestRender();
     $("rtCount").textContent = "点 " + n + "／" + RT_MAX;
     $("rtAglVal").textContent = rtAgl + " m"; $("rtSecVal").textContent = rtTime(rtSec);
@@ -1606,7 +1607,10 @@
     if (r.acc >= 0.1) {   // 地面は0.1秒おきに、今の真下と0.7秒先を測り、高い方に合わせる
       r.acc = 0;
       const xa = rtPos(r.P, U(Math.min(r.t + 0.7, r.tot))), la = rtFromXY(xa[0], xa[1], r.o);
-      r.g = rtGround(sampleGround(ll[0], ll[1]), sampleGround(la[0], la[1]), r.g);
+      // 一瞬だけ高く（低く）出た値（木のてっぺん・地図の細かさの切り替わりなど）でカメラが跳ねないよう、直近5回（0.5秒分）の真ん中の値を使う
+      const g = rtGround(sampleGround(ll[0], ll[1]), sampleGround(la[0], la[1]), r.g);
+      (r.gs ||= []).push(g); if (r.gs.length > 5) r.gs.shift();
+      r.g = [...r.gs].sort((x, y) => x - y)[r.gs.length >> 1];
     }
     // 向き：進行方向／なめらか（どちらも予定表どおり。ならす長さが違う）／固定（飛び始めのまま）。回す速さには上限がある
     if (RT_AIM_SEC[rtAim]) {
