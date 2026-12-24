@@ -275,10 +275,12 @@
     <p>地図を長押し（パソコンはダブルクリック）すると、赤い番号の点が増えます。</p>
     <p>番号の点を軽くタップすると、その点が消えます。</p>
   </div>
-  <button id="rtSetBtn" type="button" aria-expanded="false">▸ 設定（高さ・時間・向き）</button>
+  <button id="rtSetBtn" type="button" aria-expanded="false">▸ 設定（高さ・傾き・時間・向き）</button>
   <div id="rtSet" hidden>
   <div class="rlab"><span>飛ぶ高さ（地面から）</span><b id="rtAglVal">150 m</b></div>
   <input id="rtAgl" type="range" min="20" max="1000" step="10" value="150" aria-label="飛ぶ高さ（地面から）">
+  <div class="rlab"><span>カメラの傾き</span><b id="rtTiltVal">20° 下向き</b></div>
+  <input id="rtTilt" type="range" min="0" max="90" step="5" value="20" aria-label="再生中のカメラの傾き（0が水平、90が真下）">
   <div class="rlab"><span>コース全体の時間</span><b id="rtSecVal">1 分</b></div>
   <input id="rtSec" type="range" min="0" max="74" step="1" value="10" aria-label="コース全体の時間（1番の点から最後の点まで）">
   <div id="rtSpeed"></div>
@@ -1213,6 +1215,20 @@
     if (maxStep > 0 && Math.abs(s) > maxStep) s = Math.sign(s) * maxStep;
     return h + s;
   }
+  // 始まりと終わりの視線移動。どちらの点でも、その場に止まったまま視線だけを動かす
+  // op：1番の点の上にいる秒数（真下を見てひと呼吸 hold 秒＋視線を上げる）、end：最後の点の上で真下・北向きへ移す秒数
+  const RT_HOLD_SEC = 1, RT_LOOK_SEC = 3;
+  // intro：最初から飛ぶとき（「続きから」では、始まりの視線移動はしない）、n：これから通る点の数
+  function rtViewSec(intro, n) { return { op: intro && n > 1 ? RT_HOLD_SEC + RT_LOOK_SEC : 0, end: intro && n < 2 ? 0 : RT_LOOK_SEC }; }
+  // 時刻 t を、場面 ph（go：最初の点へ移動／open：1番の上／fly：コース／end：最後の点の上）と、その進み具合 x（0〜1）、飛行の時刻 f（止まっている間は進まない）に分ける。tot：飛行だけの秒数
+  function rtClock(t, T0, v, tot) {
+    if (t < T0) return { ph: "go", x: t / T0, f: t };
+    if (t < T0 + v.op) return { ph: "open", x: Math.max(0, (t - T0 - RT_HOLD_SEC) / RT_LOOK_SEC), f: T0 };
+    const f = t - v.op;
+    if (f < tot) return { ph: "fly", x: 0, f };
+    return { ph: "end", x: v.end > 0 ? Math.min(1, (f - tot) / v.end) : 1, f: tot };
+  }
+  function rtEase(x) { return x * x * (3 - 2 * x); }   // ゆっくり始まり、ゆっくり終わる（0〜1）
   // 地面の高さ：今の真下と0.7秒先のうち高い方。測れなければ直前の値
   function rtGround(a, b, prev) {
     const v = [a, b].filter((x) => Number.isFinite(x));
@@ -1263,7 +1279,7 @@
   for (let s = 135; s <= 600; s += 15) RT_TIMES.push(s);
   for (let s = 660; s <= 1800; s += 60) RT_TIMES.push(s);
   const rtNearIdx = (x) => RT_TIMES.reduce((b, v, i) => Math.abs(v - x) < Math.abs(RT_TIMES[b] - x) ? i : b, 0);
-  let rtAgl = 150, rtSec = 60, rtUndo = null;   // 飛ぶ高さ（地面から）／コース全体の時間（1番の点から最後の点まで。秒）／「反映」の直前の状態
+  let rtAgl = 150, rtTilt = 20, rtSec = 60, rtUndo = null;   // 飛ぶ高さ（地面から）／カメラの傾き（水平から何度下か）／コース全体の時間（1番の点から最後の点まで。秒）／「反映」の直前の状態
   const rtEnts = [], rtImgs = new Map();
   let rtAim = "smooth";   // 向きの決め方：follow（進行方向）／smooth（なめらか。進行方向を長めにならす）／fixed（飛び始めの向きのまま）
   const RT_AIM_SEC = { follow: 4, smooth: 6 };   // 進行方向をならす秒数（前後あわせて）
@@ -1275,17 +1291,18 @@
     fixed: "飛び始めの向きのままです。進行方向とは無関係に飛びます。"
   };
   const RT_AIM_NAME = { follow: "進行方向", smooth: "なめらか", fixed: "固定" };
-  const rtSave = () => store.set(RT_KEY, { pts: rtPts.map((p) => [+p.lon.toFixed(7), +p.lat.toFixed(7), ...(p.name ? [p.name] : [])]), agl: rtAgl, total: rtSec, aim: rtAim });
+  const rtSave = () => store.set(RT_KEY, { pts: rtPts.map((p) => [+p.lon.toFixed(7), +p.lat.toFixed(7), ...(p.name ? [p.name] : [])]), agl: rtAgl, tilt: rtTilt, total: rtSec, aim: rtAim });
   {
     const sv = store.get(RT_KEY, null);
     if (sv && typeof sv === "object") {
       if (Number.isFinite(sv.agl)) rtAgl = Cesium.Math.clamp(Math.round(sv.agl / 10) * 10, 20, 1000);
+      if (Number.isFinite(sv.tilt)) rtTilt = Cesium.Math.clamp(Math.round(sv.tilt / 5) * 5, 0, 90);
       if (RT_AIM_NAME[sv.aim]) rtAim = sv.aim;
       if (Number.isFinite(sv.total)) rtSec = RT_TIMES[rtNearIdx(sv.total)];   // 以前の「1区間の時間」（sec）は引き継がない
       if (Array.isArray(sv.pts)) for (const q of sv.pts.slice(0, RT_MAX)) if (Array.isArray(q) && Math.abs(q[1]) <= 90 && Math.abs(q[0]) <= 180) rtPts.push({ lon: +q[0], lat: +q[1], name: typeof q[2] === "string" ? q[2] : "" });
     }
     $("rtSec").min = 0; $("rtSec").max = RT_TIMES.length - 1; $("rtSec").step = 1;
-    $("rtAgl").value = rtAgl; $("rtSec").value = rtNearIdx(rtSec);
+    $("rtAgl").value = rtAgl; $("rtTilt").value = rtTilt; $("rtSec").value = rtNearIdx(rtSec);
   }
   // コースの水平の長さ（m）。from 番目以降の点を通る曲線。点や並びが変わるまで同じ値なので覚えておく
   let rtVer = 0; const rtLenMemo = new Map();
@@ -1294,14 +1311,14 @@
     if (!rtLenMemo.has(k)) { if (rtLenMemo.size > 20) rtLenMemo.clear(); rtLenMemo.set(k, rtPathLength(rtPts.slice(from))); }
     return rtLenMemo.get(k);
   }
-  // パネルに出す時間：from 番目の点から最後の点までを Tc 秒の基準で回るとき、曲がり角での減速を含めて何秒かかるか（減速しないときは Tc）
+  // パネルに出す時間：from 番目の点から最後の点までを Tc 秒の基準で回るとき、曲がり角での減速と動き出しを含めて何秒かかるか
   function rtCourseSec(from, Tc) {
-    if (!rtSlows() || !(Tc > 0) || rtPts.length - from < 2) return Tc;
-    const k = rtVer + ":" + from + ":" + Tc + ":slow";
+    if (!(Tc > 0) || rtPts.length - from < 2) return Tc;
+    const k = rtVer + ":" + from + ":" + Tc + ":" + rtSlows();
     if (!rtLenMemo.has(k)) {
       if (rtLenMemo.size > 20) rtLenMemo.clear();
       const list = rtPts.slice(from), o = { lon: list[0].lon, lat: list[0].lat }, P = list.map((p) => rtToXY(p.lon, p.lat, o));
-      const sp = rtSpeedPlan(P, rtArcTable(P, 0), Tc, RT_SLOW_TURN, RT_SLOW_W);
+      const sp = rtSpeedPlan(P, rtArcTable(P, 0), Tc, rtSlows() ? RT_SLOW_TURN : Infinity, RT_SLOW_W);
       rtLenMemo.set(k, sp ? sp.total : Tc);
     }
     return rtLenMemo.get(k);
@@ -1466,7 +1483,7 @@
     document.body.classList.toggle("rtplay", !!rt);   // 再生中は、ボタン類を見えなくする（上の CSS）。コンパスと、海抜・傾き・対地の箱は残す
     scene.requestRender();
     $("rtCount").textContent = "点 " + n + "／" + RT_MAX;
-    $("rtAglVal").textContent = rtAgl + " m"; $("rtSecVal").textContent = rtTime(rtSec);
+    $("rtAglVal").textContent = rtAgl + " m"; $("rtTiltVal").textContent = rtTilt === 0 ? "水平" : rtTilt === 90 ? "真下" : rtTilt + "° 下向き"; $("rtSecVal").textContent = rtTime(rtSec);
     $("rtAimVal").textContent = RT_AIM_NAME[rtAim]; $("rtAimNote").textContent = RT_AIM_NOTE[rtAim];
     $("rtAim").querySelectorAll("button").forEach((b) => b.classList.toggle("sel", b.dataset.m === rtAim));
     // 速さ ＝ コースの長さ ÷ コース全体の時間（コース全体で一定）。続きから飛ぶときの残りの時間は、残りの長さ ÷ その速さ
@@ -1474,8 +1491,9 @@
     let Tc = 0;
     if (n >= 2) Tc = !resumed ? rtSec : (n - rtResume >= 2 && Lf > 1 ? rtLen(rtResume) * rtSec / Lf : 0);
     $("rtSpeed").textContent = Lf > 1 ? "コースの長さ 約 " + rtDist(Lf) + "／速さ 約 " + Math.round(Lf / rtSec) + " m/秒（時速 約 " + Math.round(Lf / rtSec * 3.6) + " km）" : "";
-    const Ts = n >= 2 ? rtCourseSec(resumed ? rtResume : 0, Tc) : Tc, slow = Ts > Tc + 0.5;   // 曲がり角で減速する分を含めた時間
-    $("rtTotal").textContent = n ? (resumed ? "残りは約 " : "全体で約 ") + rtTime(rtTotalSec(n, Ts, RT_FIRST_SEC)) + "（" + (slow ? "曲がり角での減速を含む。" : "") + "最初の " + RT_FIRST_SEC + " 秒は、そこまでの移動）" : "点を打つと、全体の時間が出ます。";
+    const Ts = n >= 2 ? rtCourseSec(resumed ? rtResume : 0, Tc) : Tc, slow = rtSlows() && Ts > Tc + 0.5;   // 曲がり角で減速する分を含めた時間
+    const first = !resumed || rtResume === 0, vs = rtViewSec(first, resumed ? n - rtResume : n), look = vs.op + vs.end;   // 始まりと終わりの視線移動
+    $("rtTotal").textContent = n ? (resumed ? "残りは約 " : "全体で約 ") + rtTime(rtTotalSec(n, Ts, RT_FIRST_SEC) + look) + "（" + (slow ? "曲がり角での減速を含む。" : "") + "最初の " + RT_FIRST_SEC + " 秒は、そこまでの移動。" + (look ? (vs.op ? "1番と最後の点" : "最後の点") + "で視線を動かす " + look + " 秒を含む" : "") + "）" : "点を打つと、全体の時間が出ます。";
     rtPlay.textContent = rt ? "■ 停止" : rtDone ? "▶ もう一度" : rtResume !== null ? "▶ 続きから" : "▶ 再生";
     $("rtRestartRow").hidden = !(rtResume !== null && !rt);
     rtPlay.classList.toggle("on", !!rt);
@@ -1513,7 +1531,7 @@
   $("rtSetBtn").onclick = () => {
     const open = $("rtSet").hidden;
     $("rtSet").hidden = !open;
-    $("rtSetBtn").textContent = (open ? "▾" : "▸") + " 設定（高さ・時間・向き）";
+    $("rtSetBtn").textContent = (open ? "▾" : "▸") + " 設定（高さ・傾き・時間・向き）";
     $("rtSetBtn").setAttribute("aria-expanded", open);
     placeRoute();
   };
@@ -1589,9 +1607,11 @@
   };
   // 設定（この端末に保存）
   $("rtAgl").addEventListener("input", (e) => { rtAgl = +e.target.value; rtUi(); rtSave(); });
+  $("rtTilt").addEventListener("input", (e) => { rtTilt = +e.target.value; rtUi(); rtSave(); });
   $("rtSec").addEventListener("input", (e) => { rtSec = RT_TIMES[+e.target.value]; rtUi(); rtSave(); });
   $("rtAim").addEventListener("click", (e) => { const b = e.target.closest("button"); if (!b) return; rtAim = b.dataset.m; rtUi(); rtSave(); });
   $("rtAgl").addEventListener("change", (e) => e.target.blur());   // 操作後は、キーボードの矢印で飛行と競合しないよう外す
+  $("rtTilt").addEventListener("change", (e) => e.target.blur());
   $("rtSec").addEventListener("change", (e) => e.target.blur());
   // 再生：いまの位置から1番の点の上空へ飛び、順に最後の点まで飛んで止まる
   const sampleGround = (lon, lat) => {
@@ -1627,6 +1647,7 @@
     }
     if (moved) scene.requestRender();
   }, 400);
+  let rtFixH = null;   // 再生を押したときの向き（向き「固定」用）
   async function startRoute(fromFirst) {
     if (flying) { toast("飛行中は再生できません。", 1500); return; }
     if (!rtPts.length) return;
@@ -1643,6 +1664,7 @@
     northing = false; turning = null;
     downBack = null; setDownBtn(false);
     if (follow) { follow = false; $("aglBtn").classList.remove("on"); $("aglBtn").setAttribute("aria-pressed", "false"); }   // 高さはルートの設定が決める
+    const again = rtDone && Math.abs(rtTurn(0, camera.heading, 1)) < 0.01 && camera.pitch < -1.55;   // 飛び終えた姿勢（北向き・真下）のまま「もう一度」を押した
     const me = rt = { ready: false };
     rtDone = false; rtUi();
     const c = camera.positionCartographic, cl = R(c.longitude), cb = R(c.latitude);
@@ -1650,16 +1672,22 @@
     if (rt !== me) return;   // 待っている間に止めた・操作した
     if (g0 === undefined) { rt = null; rtUi(); toast("地面の高さを測れないため、ルートを始められません。", 2500); return; }
     const o = { lon: cl, lat: cb };
-    me.o = o; me.P = [[0, 0], ...rtPts.slice(k0).map((p) => rtToXY(p.lon, p.lat, o))];
+    const XY = rtPts.slice(k0).map((p) => rtToXY(p.lon, p.lat, o));
+    // 最初から飛ぶときは、1番の点で止まって向きを変えるので、コースの曲線は、来た方向の影響を受けない形にする（P[0] は1番の手前へ折り返した仮の点。1番までは直線で移動）
+    me.intro = k0 === 0;
+    me.o = o; me.P = [me.intro && XY.length > 1 ? [2 * XY[0][0] - XY[1][0], 2 * XY[0][1] - XY[1][1]] : [0, 0], ...XY];
     me.k0 = k0; me.n = rtPts.length - k0; me.agl = rtAgl;
     // コース（最初に向かう点→最後の点）は、全体の長さ÷設定の時間の速さで一定に進む。最初の区間（現在地→最初の点）は RT_FIRST_SEC 秒
     me.tbl = rtArcTable(me.P, 1);
     const Lf = rtLen(0);
     me.Tc = me.n > 1 && me.tbl.L > 1 && Lf > 1 ? me.tbl.L * rtSec / Lf : 0;
-    // 向きが「進行方向」「なめらか」のときは、曲がり角で減速する（向きが回りきれず、横を向いたまま進むのを防ぐ）。その分、全体の時間は延びる
-    me.sp = rtSlows() && me.n > 1 && me.Tc > 0 ? rtSpeedPlan(me.P, me.tbl, me.Tc, RT_SLOW_TURN, RT_SLOW_W) : null;
-    me.tot = me.sp ? RT_FIRST_SEC + me.sp.total : rtTotalSec(me.n, me.Tc, RT_FIRST_SEC);
-    me.t = 0; me.acc = 0.1; me.g = g0; me.hd = camera.heading; me.plans = {}; me.pitch = camera.pitch;
+    // 向きが「進行方向」「なめらか」のときは、曲がり角で減速する（向きが回りきれず、横を向いたまま進むのを防ぐ）。その分、全体の時間は延びる。「固定」では、動き出しと最後だけなめらかにする
+    me.sp = me.n > 1 && me.Tc > 0 ? rtSpeedPlan(me.P, me.tbl, me.Tc, rtSlows() ? RT_SLOW_TURN : Infinity, RT_SLOW_W) : null;
+    me.v = rtViewSec(me.intro, me.n);
+    me.fly = me.sp ? RT_FIRST_SEC + me.sp.total : rtTotalSec(me.n, me.Tc, RT_FIRST_SEC);
+    me.tot = me.fly + me.v.op + me.v.end;
+    me.t = 0; me.acc = 0.1; me.g = g0; me.hd = me.h0 = camera.heading; me.plans = {}; me.pitch = me.p0 = camera.pitch; me.tilt = -rtTilt * Math.PI / 180;
+    if (again && rtFixH !== null) me.h1 = RT_AIM_SEC[rtAim] ? undefined : rtFixH; else rtFixH = me.h0;   // 向き「固定」の「もう一度」は、前回と同じ向きで飛ぶ
     me.ready = true; rtUi(); rtNowAddr(me);
     toast("ルートを飛びます（全体で約 " + rtTime(me.tot) + "）。触れると止まります。", 2000);
   }
@@ -1667,23 +1695,40 @@
   function stepRoute(dt) {
     const r = rt;
     r.t = Math.min(r.t + dt, r.tot);
-    const U = (t) => r.sp ? rtUPlan(t, r.n, RT_FIRST_SEC, r.sp, r.tbl) : rtU(t, r.n, RT_FIRST_SEC, r.Tc, r.tbl), u = U(r.t);
+    const c = rtClock(r.t, RT_FIRST_SEC, r.v, r.fly);
+    const U = (f) => r.sp ? rtUPlan(f, r.n, RT_FIRST_SEC, r.sp, r.tbl) : rtU(f, r.n, RT_FIRST_SEC, r.Tc, r.tbl), u = U(c.f);
+    // 飛行の時刻 f の位置。最初から飛ぶときの1番までは、今いた所（原点）からの直線
+    const at = (f) => {
+      if (!r.intro || f >= RT_FIRST_SEC) return rtPos(r.P, U(f));
+      const e = rtEase(f / RT_FIRST_SEC); return [r.P[1][0] * e, r.P[1][1] * e];
+    };
+    r.ph = c.ph;
     r.u = u;
     if (r.nk !== rtNextIdx(r)) { r.nk = rtNextIdx(r); rtSignSync(); rtNowSync(); }   // 点を1つ通り過ぎたら、札と帯を進める
-    const xy = rtPos(r.P, u), ll = rtFromXY(xy[0], xy[1], r.o);
+    const xy = at(c.f), ll = rtFromXY(xy[0], xy[1], r.o);
     r.acc += dt;
     if (r.acc >= 0.1) {   // 地面は0.1秒おきに、今の真下と0.7秒先を測り、高い方に合わせる
       r.acc = 0;
-      const xa = rtPos(r.P, U(Math.min(r.t + 0.7, r.tot))), la = rtFromXY(xa[0], xa[1], r.o);
+      const xa = at(rtClock(r.t + 0.7, RT_FIRST_SEC, r.v, r.fly).f), la = rtFromXY(xa[0], xa[1], r.o);
       // 一瞬だけ高く（低く）出た値（木のてっぺん・地図の細かさの切り替わりなど）でカメラが跳ねないよう、直近5回（0.5秒分）の真ん中の値を使う
       const g = rtGround(sampleGround(ll[0], ll[1]), sampleGround(la[0], la[1]), r.g);
       (r.gs ||= []).push(g); if (r.gs.length > 5) r.gs.shift();
       r.g = [...r.gs].sort((x, y) => x - y)[r.gs.length >> 1];
     }
     // 向き：進行方向／なめらか（どちらも予定表どおり。ならす長さが違う）／固定（飛び始めのまま）。回す速さには上限がある
-    if (RT_AIM_SEC[rtAim]) {
-      const plan = r.plans[rtAim] ||= rtAimPlan(r.P, U, r.tot, RT_AIM_SEC[rtAim]);
-      r.hd = rtTurn(r.hd, rtPlanAt(plan, r.t), 1, dt * RT_TURN_MAX * Math.min(1, 0.1 + r.t));   // 飛び始めは、約1秒かけて回り始める
+    const t0 = r.intro ? RT_FIRST_SEC : 0, e = rtEase(c.x), mix = (a, b) => a + (b - a) * e, DOWN = -Math.PI / 2;   // t0：最初から飛ぶときの予定表は、1番の点から始める
+    const aim = () => rtPlanAt(r.plans[rtAim] ||= rtAimPlan(r.P, (f) => U(f + t0), r.fly - t0, RT_AIM_SEC[rtAim]), c.f - t0);
+    if (c.ph === "end") {   // 最後の点の上：北向き・真下へ
+      r.last ||= { h: r.hd, p: r.pitch };
+      r.hd = rtTurn(r.last.h, 0, e); r.pitch = mix(r.last.p, DOWN);
+    } else if (c.ph === "open") {   // 1番の点の上：真下・北向きから、進行方向（「固定」では飛び始めの向き）と設定の傾きへ
+      r.h1 ??= RT_AIM_SEC[rtAim] ? aim() : r.h0;
+      r.hd = rtTurn(0, r.h1, e); r.pitch = mix(DOWN, r.tilt);
+    } else if (c.ph === "go" && r.intro) {   // 1番の点へ移動しながら：真下・北向きへ
+      r.hd = rtTurn(r.h0, 0, e); r.pitch = mix(r.p0, DOWN);
+    } else {
+      if (RT_AIM_SEC[rtAim]) r.hd = rtTurn(r.hd, aim(), 1, dt * RT_TURN_MAX * Math.min(1, 0.1 + r.t));   // 飛び始めは、約1秒かけて回り始める
+      r.pitch = c.ph === "go" ? mix(r.p0, r.tilt) : r.tilt;
     }
     const h = rtClimb(camera.positionCartographic.height, r.g + r.agl, dt);
     camera.setView({ destination: Cesium.Cartesian3.fromDegrees(ll[0], ll[1], h), orientation: { heading: r.hd, pitch: r.pitch, roll: 0 } });
@@ -1693,8 +1738,9 @@
   function stopRoute() {
     if (!rt) return;
     // 動き出していたら、次に向かう点（いま向かっている点）を覚える。動き出す前なら、前の記録のまま
-    if (rt.ready) { const k = rtNextIdx(rt); rtResume = k < rtPts.length ? k : null; }
-    rt = null; rtDone = false; rtUi();
+    const done = rt.ph === "end";   // 最後の点に着いて、視線を動かしている途中なら、飛び終えたものとする
+    if (rt.ready) { const k = rtNextIdx(rt); rtResume = !done && k < rtPts.length ? k : null; }
+    rt = null; rtDone = done; rtUi();
     toast("ルートを止めました。", 1000);
   }
   rtPlay.onclick = () => { if (rt) stopRoute(); else startRoute(false); };
