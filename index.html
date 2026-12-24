@@ -153,7 +153,7 @@
   /* ルートの再生中は、操作のボタン類を見えなくする（場所は空けたまま。ルートのパネル・コンパス・出典は残す） */
   body.rtplay #top > :not(#instr), body.rtplay #side, body.rtplay #stick, body.rtplay #tilt, body.rtplay #pad, body.rtplay #help { visibility: hidden; }
   /* 再生中の帯（前の点 → 次の点・真下の地名）。再生中は見えない検索欄の場所に出す */
-  #rtNow { left: 12px; top: calc(12px + env(safe-area-inset-top, 0px)); max-width: min(340px, calc(100vw - 24px)); box-sizing: border-box; padding: 6px 12px; font-size: 14px; line-height: 1.6; pointer-events: none; }
+  #rtNow { right: 64px; top: calc(12px + env(safe-area-inset-top, 0px)); max-width: min(340px, calc(100vw - 76px)); box-sizing: border-box; padding: 6px 12px; font-size: 14px; line-height: 1.6; pointer-events: none; }
   #rtNow > div:first-child { display: flex; align-items: baseline; gap: 6px; }
   #rtNowFrom, #rtNowTo { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   #rtNowFrom { max-width: 32%; flex: none; }   /* 長い名前のときは、前の点のほうを短くする */
@@ -1369,7 +1369,7 @@
     const k0 = rt && rt.ready ? rtNextIdx(rt) : Infinity;
     for (const [k, e] of rtSigns) if (k < k0 || k >= k0 + RT_SIGNS) { viewer.entities.remove(e); rtSigns.delete(k); }
     for (let k = k0; k < Math.min(k0 + RT_SIGNS, rtPts.length); k++) {
-      if (!rtSigns.has(k) && rtPts[k].h !== undefined) rtSigns.set(k, viewer.entities.add({ position: rtPos3(rtPts[k]), billboard: { ...rtSignImg(rtName(k)), verticalOrigin: Cesium.VerticalOrigin.BOTTOM, disableDepthTestDistance: Infinity } }));
+      if (!rtSigns.has(k) && rtPts[k].h !== undefined) rtSigns.set(k, viewer.entities.add({ position: rtPos3(rtPts[k]), billboard: { ...rtSignImg(rtName(k)), verticalOrigin: Cesium.VerticalOrigin.BOTTOM, eyeOffset: new Cesium.Cartesian3(0, 0, -40) } }));
       if (rtSigns.has(k)) rtSigns.get(k).billboard.scale = k === k0 ? 1 : 0.75;
     }
   }
@@ -1391,14 +1391,23 @@
     const k = Math.min(rtNextIdx(rt), rtPts.length - 1);
     $("rtNowFrom").textContent = k > 0 ? rtName(k - 1) : ""; $("rtNowTo").textContent = "→ " + rtName(k);
     $("rtNowNo").textContent = (k + 1) + "／" + rtPts.length;
+    placeNow();
   }
+  // 帯は、コンパスと計器の箱に右端を揃える。その上に2行分（約56px）のすき間があれば上（スマホの縦向き）、なければ下に置く
+  function placeNow() {
+    const box = $("rtNow"); if (box.hidden) return;
+    const i = $("instr").getBoundingClientRect(), up = i.top - 8 - 56 >= $("top").getBoundingClientRect().top;
+    box.style.right = Math.round(innerWidth - i.right) + "px";
+    box.style.top = Math.round(up ? i.top - 8 - box.offsetHeight : i.bottom + 8) + "px";
+  }
+  addEventListener("resize", placeNow);
   async function rtNowAddr(r) {
     while (rt === r) {
       const c = camera.positionCartographic, lon = R(c.longitude), lat = R(c.latitude);
       let s = "";
       if (lat >= 20 && lat <= 46 && lon >= 122 && lon <= 154) try { s = await addrOf(lon, lat); } catch (e) {}
       if (rt !== r) return;
-      $("rtNowAddr").textContent = s;
+      $("rtNowAddr").textContent = s; placeNow();   // 1行と2行で高さが変わるため、置き直す
       await new Promise((ok) => setTimeout(ok, RT_ADDR_MS));
     }
   }
@@ -1647,9 +1656,9 @@
   // ピンの高さを、読み込み済みの3D地図（起伏モードは地形）の表面に合わせ直す。近づくと地図が細かくなって表面が変わるため、0.4秒おきに最大12本ずつ測る。
   // ただし、飛行中と地図の読み込み中は測らない（梢と地面などで数mずつ値が揺れ、ピンが上下に動いて見えるため）。10m以上違うときだけ、約0.4秒かけてなめらかに動かす
   const RT_SNAP_MIN = 10;
-  const rtTween = (i, p, h0, h1) => {
-    const t0 = performance.now(), step = () => {
-      const e = rtEnts[i]; if (!e || rtPts[i] !== p) return;
+  const rtTween = (i, p, h0, h1, get = () => rtEnts[i]) => {   // get：動かすもの（ふだんは番号のピン。再生中は札）
+    const t0 = performance.now(), e0 = get(), step = () => {
+      const e = get(); if (!e || e !== e0 || rtPts[i] !== p) return;
       const k = Math.min(1, (performance.now() - t0) / 400);
       e.position = Cesium.Cartesian3.fromDegrees(p.lon, p.lat, h0 + (h1 - h0) * k + RT_LIFT);
       scene.requestRender();
@@ -1673,6 +1682,18 @@
     }
     if (moved) scene.requestRender();
   }, 400);
+  // 再生中は、立っている札（最大3本）の高さを約1秒おきに測り直す。飛ぶ前に粗い地図で低く測った札が、近づいて細かくなった地面に埋もれて消えるのを防ぐ
+  // 札は地形の陰では隠れる。10m以上違うときだけ、なめらかに動かす（小さな揺れで上下に動いて見えないように）
+  setInterval(() => {
+    if (!rt || !rt.ready || !(tileset || reliefOn)) return;
+    for (const [k, e] of rtSigns) {
+      const p = rtPts[k], h = p && sampleGround(p.lon, p.lat);
+      if (h === undefined || Math.abs(h - (p.h ?? -1e9)) < RT_SNAP_MIN) continue;
+      const h0 = p.h; p.h = h; p.tried = true;
+      if (rtEnts[k]) rtEnts[k].position = rtPos3(p);   // 隠してある番号のピンも、止めたときのために合わせておく
+      rtTween(k, p, h0 ?? h, h, () => rtSigns.get(k) === e ? e : null);
+    }
+  }, 1000);
   let rtFixH = null;   // 再生を押したときの向き（向き「固定」用）
   async function startRoute(fromFirst) {
     if (flying) { toast("飛行中は再生できません。", 1500); return; }
