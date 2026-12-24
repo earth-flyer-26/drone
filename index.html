@@ -116,6 +116,13 @@
   .rbtns button:disabled { opacity: 0.35; }
   .rbtns[hidden] { display: none; }
   .rbtns #rtPlay { flex: 1.3; }
+  .rpanel:not(.mini) #rtGo { display: none; }
+  .rhead #rtGo { flex: none; width: auto; padding: 0 10px; font-size: 13px; white-space: nowrap; border-color: var(--accent); color: var(--accent); }
+  #rtFromRow { align-items: center; }
+  #rtFromRow label { flex: none; font-size: 13px; }
+  #rtFrom { flex: 1; min-width: 0; height: 36px; padding: 0 6px; font: 13px var(--font); color: var(--fg); background: #1a232b; border: 1px solid var(--line); border-radius: 8px; }
+  #rtFrom:disabled { opacity: 0.4; }
+  #rtFromRow #rtRestart { flex: none; padding: 0 10px; }
   #rtPlay.on { border-color: var(--accent); background: var(--accent); color: var(--panel-solid); }
   .rpanel p { margin: 8px 0 0; color: var(--muted); font-size: 12px; line-height: 1.6; }
   .rpanel .rlab { display: flex; justify-content: space-between; margin-top: 10px; font-size: 13px; }
@@ -268,9 +275,9 @@
 </div>
 
 <div id="routePanel" class="hud panel rpanel" hidden>
-  <div class="rhead"><h2>ルート</h2><button id="rtMiniBtn" type="button" aria-label="ルートのパネルを広げる" aria-expanded="false">▸ ルート</button><span id="rtCount">点 0／200</span><button id="rtHelpBtn" type="button" aria-label="使い方を表示" aria-expanded="false">？</button><button id="rtClose" type="button" aria-label="ルートを閉じる">×</button></div>
+  <div class="rhead"><h2>ルート</h2><button id="rtMiniBtn" type="button" aria-label="ルートのパネルを広げる" aria-expanded="false">▸ ルート</button><button id="rtGo" type="button" hidden>▶ 続きから</button><span id="rtCount">点 0／200</span><button id="rtHelpBtn" type="button" aria-label="使い方を表示" aria-expanded="false">？</button><button id="rtClose" type="button" aria-label="ルートを閉じる">×</button></div>
   <div class="rbtns"><button id="rtPlay" type="button">▶ 再生</button><button id="rtPop" type="button">1つ戻す</button><button id="rtClear" type="button">全部消す</button></div>
-  <div class="rbtns" id="rtRestartRow" hidden><button id="rtRestart" type="button">最初から</button></div>
+  <div class="rbtns" id="rtFromRow" hidden><label for="rtFrom">始める点</label><select id="rtFrom"></select><button id="rtRestart" type="button">最初から</button></div>
   <div id="rtHelp" hidden>
     <p>地図を長押し（パソコンはダブルクリック）すると、赤い番号の点が増えます。</p>
     <p>番号の点を軽くタップすると、その点が消えます。</p>
@@ -372,17 +379,20 @@
   // スマホの横向き（タッチ操作で高さ500px以下）も、下端の傾きスライダーと重なって全文が出せないため、ボタンにまとめる
   const CREDIT_WIDE_PX = 640, creditsOnScreen = () => innerWidth > CREDIT_WIDE_PX && !matchMedia("(pointer: coarse) and (max-height: 500px)").matches;
   addEventListener("resize", () => { if (tileset) { tileset.showCreditsOnScreen = creditsOnScreen(); scene.requestRender(); } });
+  const TILE_CACHE = 256 * 1024 * 1024;   // 通り過ぎた場所の地図を取っておく量の目安（部品の初期値は512MB）。メモリ不足で止まるのを減らすため、半分にする
   async function loadTiles() {
     const key = store.get(KEY, "");
     if (tileset) { scene.primitives.remove(tileset); tileset = null; }
     if (!key) { toast("上の ⓘ から API キーを登録すると、地図が表示されます。"); return; }
     toast("地図を読み込んでいます…");
     try {
-      tileset = await Cesium.Cesium3DTileset.fromUrl("https://tile.googleapis.com/v1/3dtiles/root.json?key=" + encodeURIComponent(key), { showCreditsOnScreen: creditsOnScreen() });
+      tileset = await Cesium.Cesium3DTileset.fromUrl("https://tile.googleapis.com/v1/3dtiles/root.json?key=" + encodeURIComponent(key), { showCreditsOnScreen: creditsOnScreen(), cacheBytes: TILE_CACHE });
       tileset.show = !reliefOn;   // 起伏モード中に読み込みが終わったら、隠したままにする
       scene.primitives.add(tileset);
       scene.requestRender();
-      toast("準備ができました。スティックやキーボードで飛んでみてください。", 3500);
+      if (rtCut && rtResume !== null) toast("前回のルートは、" + (rtResume + 1) + "番へ向かう途中で止まりました。「▶ 続きから」で再開できます。", 6000);
+      else toast("準備ができました。スティックやキーボードで飛んでみてください。", 3500);
+      rtCut = false;
     } catch (e) {
       // 429 は「回数が多すぎる」。Google Cloud で決めた1日の上限に達したとき
       if ((e && e.statusCode === 429) || /\b429\b/.test(e && e.message ? e.message : String(e))) {
@@ -1217,7 +1227,7 @@
   }
   // 始まりと終わりの視線移動。どちらの点でも、その場に止まったまま視線だけを動かす
   // op：1番の点の上にいる秒数（真下を見てひと呼吸 hold 秒＋視線を上げる）、end：最後の点の上で真下・北向きへ移す秒数
-  const RT_HOLD_SEC = 1, RT_LOOK_SEC = 3;
+  const RT_HOLD_SEC = 1, RT_LOOK_SEC = 5;
   // intro：最初から飛ぶとき（「続きから」では、始まりの視線移動はしない）、n：これから通る点の数
   function rtViewSec(intro, n) { return { op: intro && n > 1 ? RT_HOLD_SEC + RT_LOOK_SEC : 0, end: intro && n < 2 ? 0 : RT_LOOK_SEC }; }
   // 時刻 t を、場面 ph（go：最初の点へ移動／open：1番の上／fly：コース／end：最後の点の上）と、その進み具合 x（0〜1）、飛行の時刻 f（止まっている間は進まない）に分ける。tot：飛行だけの秒数
@@ -1271,6 +1281,10 @@
   const RT_MAX = 200, RT_KEY = "droneEarth.route", RT_SMALL_OVER = 50, RT_FIRST_SEC = 3;   // RT_FIRST_SEC：現在地から最初の点まで飛ぶ秒数
   const RT_LIFT = 3, rtPos3 = (p) => Cesium.Cartesian3.fromDegrees(p.lon, p.lat, (p.h ?? 0) + RT_LIFT);   // ピンは地図の表面より3m上（半分が埋もれて隠れないように）
   let rtResume = null;   // 止めたあとの「次に向かう点」の番号（0始まり）。null なら最初から
+  // 進み具合をこの端末に残す（k：次に向かう点、on：再生中か）。動作が止まってページを開き直しても、続きから飛べるように
+  const RT_POS = "droneEarth.routePos", rtMark = (k, on) => k === null ? store.del(RT_POS) : store.set(RT_POS, { k, on });
+  let rtFar = false;   // 「始める点」で選んだとき・ページを開き直したときは true。その点の真上で見下ろしてから飛ぶ（今いる所が離れているため）
+  let rtCut = false;   // 再生の途中でページが閉じた（落ちた）あとの、最初の起動か
   const rtBtn = $("routeBtn"), rtPanel = $("routePanel"), rtPlay = $("rtPlay"), rtText = $("rtText"), rtMsg = $("rtMsg");
   const rtPts = [];            // 点：{ lon, lat, h（ピンの高さ。楕円体高。調べ終わるまで undefined） }
   // コース全体の時間（秒）の選べる値：10〜120秒は5秒ごと、2〜10分は15秒ごと、10〜30分は1分ごと
@@ -1301,6 +1315,8 @@
       if (Number.isFinite(sv.total)) rtSec = RT_TIMES[rtNearIdx(sv.total)];   // 以前の「1区間の時間」（sec）は引き継がない
       if (Array.isArray(sv.pts)) for (const q of sv.pts.slice(0, RT_MAX)) if (Array.isArray(q) && Math.abs(q[1]) <= 90 && Math.abs(q[0]) <= 180) rtPts.push({ lon: +q[0], lat: +q[1], name: typeof q[2] === "string" ? q[2] : "" });
     }
+    const m = store.get(RT_POS, null);
+    if (m && Number.isInteger(m.k) && m.k > 0 && m.k < rtPts.length) { rtResume = m.k; rtFar = true; rtCut = m.on === true; }
     $("rtSec").min = 0; $("rtSec").max = RT_TIMES.length - 1; $("rtSec").step = 1;
     $("rtAgl").value = rtAgl; $("rtTilt").value = rtTilt; $("rtSec").value = rtNearIdx(rtSec);
   }
@@ -1359,6 +1375,16 @@
   }
   // 再生中の帯：1行目は「前の点 → 次の点」と番号、2行目は真下の地名（5秒おき。国土地理院の逆ジオコーダ、日本の中だけ）
   const RT_ADDR_MS = 5000;
+  // 「始める点」の一覧（名前。なければ番号）。点や名前が変わったときだけ作り直す
+  let rtFromKey = "";
+  function rtFromSync() {
+    const sel = $("rtFrom"), names = rtPts.map((p, i) => (i + 1) + "番" + (p.name ? " " + p.name : "")), key = names.join("\n");
+    if (key !== rtFromKey) { rtFromKey = key; sel.replaceChildren(...names.map((t, i) => new Option(t, i))); }
+    $("rtFromRow").hidden = names.length < 2;
+    sel.disabled = !!rt;
+    if (names.length) sel.value = String(rt && rt.ready ? Math.min(rtNextIdx(rt), names.length - 1) : rtResume ?? 0);
+    $("rtRestart").hidden = $("rtGo").hidden = !(rtResume !== null && !rt);
+  }
   function rtNowSync() {
     const box = $("rtNow"); box.hidden = !(rt && rt.ready);
     if (box.hidden) { $("rtNowAddr").textContent = ""; return; }
@@ -1492,10 +1518,10 @@
     if (n >= 2) Tc = !resumed ? rtSec : (n - rtResume >= 2 && Lf > 1 ? rtLen(rtResume) * rtSec / Lf : 0);
     $("rtSpeed").textContent = Lf > 1 ? "コースの長さ 約 " + rtDist(Lf) + "／速さ 約 " + Math.round(Lf / rtSec) + " m/秒（時速 約 " + Math.round(Lf / rtSec * 3.6) + " km）" : "";
     const Ts = n >= 2 ? rtCourseSec(resumed ? rtResume : 0, Tc) : Tc, slow = rtSlows() && Ts > Tc + 0.5;   // 曲がり角で減速する分を含めた時間
-    const first = !resumed || rtResume === 0, vs = rtViewSec(first, resumed ? n - rtResume : n), look = vs.op + vs.end;   // 始まりと終わりの視線移動
-    $("rtTotal").textContent = n ? (resumed ? "残りは約 " : "全体で約 ") + rtTime(rtTotalSec(n, Ts, RT_FIRST_SEC) + look) + "（" + (slow ? "曲がり角での減速を含む。" : "") + "最初の " + RT_FIRST_SEC + " 秒は、そこまでの移動。" + (look ? (vs.op ? "1番と最後の点" : "最後の点") + "で視線を動かす " + look + " 秒を含む" : "") + "）" : "点を打つと、全体の時間が出ます。";
+    const first = !resumed || rtResume === 0 || rtFar, vs = rtViewSec(first, resumed ? n - rtResume : n), look = vs.op + vs.end;   // 始まりと終わりの視線移動
+    $("rtTotal").textContent = n ? (resumed ? "残りは約 " : "全体で約 ") + rtTime(rtTotalSec(n, Ts, RT_FIRST_SEC) + look) + "（" + (slow ? "曲がり角での減速を含む。" : "") + "最初の " + RT_FIRST_SEC + " 秒は、そこまでの移動。" + (look ? (vs.op ? (resumed ? "始める点" : "1番") + "と最後の点" : "最後の点") + "で視線を動かす " + look + " 秒を含む" : "") + "）" : "点を打つと、全体の時間が出ます。";
     rtPlay.textContent = rt ? "■ 停止" : rtDone ? "▶ もう一度" : rtResume !== null ? "▶ 続きから" : "▶ 再生";
-    $("rtRestartRow").hidden = !(rtResume !== null && !rt);
+    rtFromSync();
     rtPlay.classList.toggle("on", !!rt);
     rtPlay.disabled = !rt && !n;
     $("rtPop").disabled = !!rt || !n; $("rtClear").disabled = !!rt || !n; $("rtApply").disabled = !!rt;
@@ -1505,7 +1531,7 @@
   }
   // 点が変わったとき（足す・消す・反映・戻す・座標を直す）。keepRows：座標を直しただけで、一覧の行は作り直さない
   function rtChanged(keepRows) {
-    rtDone = false; rtResume = null; rtVer++;
+    rtDone = false; rtResume = null; rtFar = false; rtVer++; rtMark(null);
     rtDraw(); rtUi(); rtSave(); rtSyncText(false); rtFillHeights();
     if (!keepRows) rtRenderRows();
   }
@@ -1574,7 +1600,7 @@
     rtMsg.textContent = r.swapped.length ? (i + 1) + "番を入れ替えて読みました。" : "";
     inp.value = rtFmt(q);
     if (q.lon.toFixed(6) === p.lon.toFixed(6) && q.lat.toFixed(6) === p.lat.toFixed(6)) {   // 名前だけ直したときは、コースも「続きから」もそのまま
-      if (q.name !== (p.name || "")) { p.name = q.name; rtSave(); rtSyncText(false); }
+      if (q.name !== (p.name || "")) { p.name = q.name; rtSave(); rtSyncText(false); rtFromSync(); }
       return;
     }
     p.name = q.name;
@@ -1658,7 +1684,7 @@
       for (const [box, btn] of [["rtList", "rtListBtn"], ["rtSet", "rtSetBtn"], ["rtHelp", "rtHelpBtn"]]) if (!$(box).hidden) $(btn).click();   // 「▸ ルート」で戻すときは小さい形に
       rtMini(true);
     }
-    if (fromFirst || rtResume === null || rtResume >= rtPts.length) rtResume = null;
+    if (fromFirst || rtResume === null || rtResume >= rtPts.length) { rtResume = null; rtFar = false; }
     const k0 = rtResume ?? 0;   // 続きから再生するときは、止めたときの「次の点」から
     stopOrbit();
     northing = false; turning = null;
@@ -1674,7 +1700,7 @@
     const o = { lon: cl, lat: cb };
     const XY = rtPts.slice(k0).map((p) => rtToXY(p.lon, p.lat, o));
     // 最初から飛ぶときは、1番の点で止まって向きを変えるので、コースの曲線は、来た方向の影響を受けない形にする（P[0] は1番の手前へ折り返した仮の点。1番までは直線で移動）
-    me.intro = k0 === 0;
+    me.intro = k0 === 0 || rtFar;   // 離れた所から途中の点へ向かうときも、同じ始まり方にする
     me.o = o; me.P = [me.intro && XY.length > 1 ? [2 * XY[0][0] - XY[1][0], 2 * XY[0][1] - XY[1][1]] : [0, 0], ...XY];
     me.k0 = k0; me.n = rtPts.length - k0; me.agl = rtAgl;
     // コース（最初に向かう点→最後の点）は、全体の長さ÷設定の時間の速さで一定に進む。最初の区間（現在地→最初の点）は RT_FIRST_SEC 秒
@@ -1704,7 +1730,7 @@
     };
     r.ph = c.ph;
     r.u = u;
-    if (r.nk !== rtNextIdx(r)) { r.nk = rtNextIdx(r); rtSignSync(); rtNowSync(); }   // 点を1つ通り過ぎたら、札と帯を進める
+    if (r.nk !== rtNextIdx(r)) { r.nk = rtNextIdx(r); rtSignSync(); rtNowSync(); rtMark(Math.min(r.nk, rtPts.length - 1), true); }   // 点を1つ通り過ぎたら、札と帯を進める
     const xy = at(c.f), ll = rtFromXY(xy[0], xy[1], r.o);
     r.acc += dt;
     if (r.acc >= 0.1) {   // 地面は0.1秒おきに、今の真下と0.7秒先を測り、高い方に合わせる
@@ -1733,18 +1759,40 @@
     const h = rtClimb(camera.positionCartographic.height, r.g + r.agl, dt);
     camera.setView({ destination: Cesium.Cartesian3.fromDegrees(ll[0], ll[1], h), orientation: { heading: r.hd, pitch: r.pitch, roll: 0 } });
     pitchEl.value = Math.round(R(r.pitch));
-    if (r.t >= r.tot) { rt = null; rtDone = true; rtResume = null; rtUi(); toast("ルートの最後に着きました。", 2000); scene.requestRender(); }
+    if (r.t >= r.tot) { rt = null; rtDone = true; rtResume = null; rtFar = false; rtMark(null); rtUi(); toast("ルートの最後に着きました。", 2000); scene.requestRender(); }
   }
   function stopRoute() {
     if (!rt) return;
     // 動き出していたら、次に向かう点（いま向かっている点）を覚える。動き出す前なら、前の記録のまま
     const done = rt.ph === "end";   // 最後の点に着いて、視線を動かしている途中なら、飛び終えたものとする
-    if (rt.ready) { const k = rtNextIdx(rt); rtResume = !done && k < rtPts.length ? k : null; }
+    if (rt.ready) { const k = rtNextIdx(rt); rtResume = !done && k < rtPts.length ? k : null; if (rt.ph !== "go") rtFar = false; rtMark(rtResume, false); }
     rt = null; rtDone = done; rtUi();
     toast("ルートを止めました。", 1000);
   }
   rtPlay.onclick = () => { if (rt) stopRoute(); else startRoute(false); };
   $("rtRestart").onclick = () => { if (!rt) startRoute(true); };
+  $("rtGo").onclick = () => { if (!rt) startRoute(false); };
+  // 始める点を選ぶ：「続きから」と同じ仕組みで、その点から飛ぶ（1番を選ぶと、最初から）
+  $("rtFrom").addEventListener("change", (e) => {
+    if (rt) return;
+    const k = +e.target.value; e.target.blur();
+    rtResume = k > 0 ? k : null; rtFar = k > 0; rtDone = false; rtMark(rtResume, false); rtUi();
+  });
+  // 再生中は、スマホの画面が自動で消えないようにする（消えると飛行も止まるため）。使えないブラウザでは何もしない
+  let rtAwake = null, rtAwakeBusy = false;
+  async function rtKeepAwake() {
+    if (!navigator.wakeLock || rtAwakeBusy) return;
+    rtAwakeBusy = true;
+    try {
+      if (rt && !document.hidden && (!rtAwake || rtAwake.released)) rtAwake = await navigator.wakeLock.request("screen");
+      if (!rt && rtAwake) { const w = rtAwake; rtAwake = null; await w.release(); }
+    } catch (e) {} finally { rtAwakeBusy = false; }
+  }
+  setInterval(rtKeepAwake, 1000);
+  // 地図の描画そのものが止まったとき（メモリ不足など）は、開き直せば続きから飛べることを知らせる
+  const rtBroken = () => { if (rt) toast("地図の描画が止まりました。ページを開き直すと、ルートの「続きから」で再開できます。"); };
+  scene.canvas.addEventListener("webglcontextlost", rtBroken);
+  scene.renderError.addEventListener(rtBroken);
 
   // パネルの開閉。ⓘ の設定シートとは同時に開かない。位置は、上段の実際の下端から決める（重ならないように）
   function placeRoute() {
@@ -2016,6 +2064,7 @@
   };
   $("keyClear").onclick = () => { store.del(KEY); $("setSheet").hidden = true; loadTiles(); };
 
+  if (rtCut) { openRoute(); if (innerWidth <= 700) rtMini(true); rtMark(rtResume, false); }   // 途中で落ちたあとは、「続きから」をすぐ押せるように、ルートを開いておく（スマホでは、知らせが隠れないよう見出しの1行で）
   loadTiles();
   if (!store.get(KEY, "")) { showOri(); $("setSheet").hidden = false; placeSheet(); }
 })();
