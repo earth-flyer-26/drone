@@ -1428,13 +1428,16 @@
     rtFilling = true;
     try {
       for (;;) {
-        const todo = rtPts.filter((p) => p.h === undefined && !p.tried);
-        if (!todo.length) break;
         const jp = (p) => p.lat >= 24 && p.lat <= 46 && p.lon >= 122 && p.lon <= 146;
+        const todo = rtPts.filter((p) => (p.h === undefined && !p.tried) || (jp(p) && p.ref === undefined && !p.refTried));   // 高さがまだの点と、標高の控え（ref）がまだの点
+        if (!todo.length) break;
         const set = (p, h) => { p.tried = true; p.h = h; const i = rtPts.indexOf(p); if (i >= 0 && rtEnts[i]) rtEnts[i].position = rtPos3(p); };
         const inJp = todo.filter(jp), out = todo.filter((p) => !jp(p));
         let next = 0;
-        const worker = async () => { while (next < inJp.length) { const p = inJp[next++]; const e = await elevation(p.lon, p.lat); set(p, (e ?? 0) + geoidAt(p.lon, p.lat)); } };
+        const worker = async () => { while (next < inJp.length) { const p = inJp[next++]; const lon = p.lon, lat = p.lat, e = await elevation(lon, lat);
+          if (p.lon !== lon || p.lat !== lat) continue;   // 調べている間に座標が変わったら、次の回で調べ直す
+          p.refTried = true; if (e !== null) p.ref = e + geoidAt(lon, lat);
+          if (p.h === undefined) set(p, (e ?? 0) + geoidAt(lon, lat)); } };
         const jobs = [worker(), worker(), worker(), worker()];
         if (out.length) jobs.push(Promise.race([scene.sampleHeightMostDetailed(out.map((p) => Cesium.Cartographic.fromDegrees(p.lon, p.lat)), pinEnts()).then((r) => r.map((x) => x.height)), new Promise((_, no) => setTimeout(no, 3000))])
           .then((hs) => out.forEach((p, i) => set(p, hs[i] ?? 0)), () => out.forEach((p) => set(p, 0))));
@@ -1613,7 +1616,7 @@
       return;
     }
     p.name = q.name;
-    p.lon = q.lon; p.lat = q.lat; p.h = undefined; p.tried = false;   // 高さはあらためて調べる
+    p.lon = q.lon; p.lat = q.lat; p.h = undefined; p.tried = false; p.ref = undefined; p.refTried = false;   // 高さはあらためて調べる
     rtChanged(true);
   });
   $("rtRows").addEventListener("click", (e) => {
@@ -1656,6 +1659,13 @@
   // ピンの高さを、読み込み済みの3D地図（起伏モードは地形）の表面に合わせ直す。近づくと地図が細かくなって表面が変わるため、0.4秒おきに最大12本ずつ測る。
   // ただし、飛行中と地図の読み込み中は測らない（梢と地面などで数mずつ値が揺れ、ピンが上下に動いて見えるため）。10m以上違うときだけ、約0.4秒かけてなめらかに動かす
   const RT_SNAP_MIN = 10;
+  // 遠い点は粗い3D地図で測るため、実際よりずっと高い値が出て、札やピンが空中に浮くことがある。3kmより遠い点では、国土地理院の標高（p.ref）より50mを超えて高い値は使わず、標高に合わせる
+  const RT_FAR_M = 3000, RT_REF_OVER = 50;
+  const rtTrust = (p, h) => {
+    if (h === undefined || p.ref === undefined || h <= p.ref + RT_REF_OVER) return h;
+    const c = camera.positionCartographic;
+    return Math.hypot((p.lon - R(c.longitude)) * Math.cos(c.latitude) * RT_LON_M, (p.lat - R(c.latitude)) * RT_LAT_M) > RT_FAR_M ? p.ref : h;
+  };
   const rtTween = (i, p, h0, h1, get = () => rtEnts[i]) => {   // get：動かすもの（ふだんは番号のピン。再生中は札）
     const t0 = performance.now(), e0 = get(), step = () => {
       const e = get(); if (!e || e !== e0 || rtPts[i] !== p) return;
@@ -1675,7 +1685,7 @@
     let moved = false;
     for (const [i] of cand) {
       const p = rtPts[i]; p.snapT = now;
-      const h = sampleGround(p.lon, p.lat);
+      const h = rtTrust(p, sampleGround(p.lon, p.lat) ?? p.h);   // 測れないときも、前の値が高すぎれば直す
       if (h === undefined || Math.abs(h - (p.h ?? -1e9)) < RT_SNAP_MIN) continue;   // 測れない（その場所の地図がまだ）、または10m未満の違いなら動かさない
       const h0 = p.h; p.h = h; p.tried = true;
       if (rtEnts[i]) { if (h0 === undefined) rtEnts[i].position = rtPos3(p); else rtTween(i, p, h0, h); moved = true; }
@@ -1687,7 +1697,7 @@
   setInterval(() => {
     if (!rt || !rt.ready || !(tileset || reliefOn)) return;
     for (const [k, e] of rtSigns) {
-      const p = rtPts[k], h = p && sampleGround(p.lon, p.lat);
+      const p = rtPts[k], h = p && rtTrust(p, sampleGround(p.lon, p.lat) ?? p.h);
       if (h === undefined || Math.abs(h - (p.h ?? -1e9)) < RT_SNAP_MIN) continue;
       const h0 = p.h; p.h = h; p.tried = true;
       if (rtEnts[k]) rtEnts[k].position = rtPos3(p);   // 隠してある番号のピンも、止めたときのために合わせておく
