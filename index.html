@@ -1369,6 +1369,7 @@
     const k0 = rt && rt.ready ? rtNextIdx(rt) : Infinity;
     for (const [k, e] of rtSigns) if (k < k0 || k >= k0 + RT_SIGNS) { viewer.entities.remove(e); rtSigns.delete(k); }
     for (let k = k0; k < Math.min(k0 + RT_SIGNS, rtPts.length); k++) {
+      if (!rtSigns.has(k)) rtPts[k].h = rtTrust(rtPts[k], rtPts[k].h);   // 停止中に高く測られていた点も、立てる時点で標高に合わせる
       if (!rtSigns.has(k) && rtPts[k].h !== undefined) rtSigns.set(k, viewer.entities.add({ position: rtPos3(rtPts[k]), billboard: { ...rtSignImg(rtName(k)), verticalOrigin: Cesium.VerticalOrigin.BOTTOM, eyeOffset: new Cesium.Cartesian3(0, 0, -40) } }));
       if (rtSigns.has(k)) rtSigns.get(k).billboard.scale = k === k0 ? 1 : 0.75;
     }
@@ -1660,9 +1661,12 @@
   // ただし、飛行中と地図の読み込み中は測らない（梢と地面などで数mずつ値が揺れ、ピンが上下に動いて見えるため）。10m以上違うときだけ、約0.4秒かけてなめらかに動かす
   const RT_SNAP_MIN = 10;
   // 遠い点は粗い3D地図で測るため、実際よりずっと高い値が出て、札やピンが空中に浮くことがある。3kmより遠い点では、国土地理院の標高（p.ref）より50mを超えて高い値は使わず、標高に合わせる
+  // 再生中は、3km以内でも地図がまだ粗いことがあるため、距離によらず、標高と50mを超えて違う値は使わない（近づく途中で札が上空へ飛ぶのを防ぐ）
   const RT_FAR_M = 3000, RT_REF_OVER = 50;
   const rtTrust = (p, h) => {
-    if (h === undefined || p.ref === undefined || h <= p.ref + RT_REF_OVER) return h;
+    if (h === undefined || p.ref === undefined) return h;
+    if (rt) return Math.abs(h - p.ref) <= RT_REF_OVER ? h : p.ref;
+    if (h <= p.ref + RT_REF_OVER) return h;
     const c = camera.positionCartographic;
     return Math.hypot((p.lon - R(c.longitude)) * Math.cos(c.latitude) * RT_LON_M, (p.lat - R(c.latitude)) * RT_LAT_M) > RT_FAR_M ? p.ref : h;
   };
@@ -1704,6 +1708,40 @@
       rtTween(k, p, h0 ?? h, h, () => rtSigns.get(k) === e ? e : null);
     }
   }, 1000);
+  // 再生中のメモリ対策：部品（CesiumJS 1.122）は、通り過ぎた場所の地図の「絵」は cacheBytes に従って捨てるが、「目録」（どこにどの地図があるかの一覧）は捨てずにため続ける。
+  // 再生中は5秒おきに、約30秒使っていない目録を片づけ、絵を残す量の目安も半分にする。見えている地図・読み込み中の地図には触らない。片づけた場所へ戻ると、部品が目録を読み直す
+  // 部品の内部（_touchedFrame・_contentState・_cache など）を使うので、CesiumJS の版を変えるときは、ここも確かめる
+  const RT_SWEEP_SEC = 30, RT_TILE_CACHE = TILE_CACHE / 2;
+  function rtSweep(ts, cut) {
+    const old = [];
+    const live = (t) => {   // この地図か、その下のどれかを、最近使ったか・読み込み中（1）・処理中（2）か
+      let on = t._touchedFrame >= cut || t._contentState === 1 || t._contentState === 2;
+      for (const c of t.children) if (live(c)) on = true; else if (c.hasTilesetContent && c.children.length) old.push(c);   // 内側の目録が先に入る
+      return on;
+    };
+    live(ts.root);
+    const st = ts._statistics, unload = (_, t) => { ts.tileUnload.raiseEvent(t); st.decrementLoadCounts(t.content); --st.numberOfTilesWithContentReady; t.unloadContent(); };
+    for (const top of old) {
+      const all = [...top.children];
+      for (let i = 0; i < all.length; i++) all.push(...all[i].children);
+      for (const t of all) { ts._cache.unloadTile(ts, t, unload); t.destroy(); --st.numberOfTilesTotal; }
+      top.children = [];
+      top._content = top._content && top._content.destroy();
+      top._contentState = 0; top.hasTilesetContent = false;   // 「まだ読み込んでいない」状態に戻す
+    }
+    return old.length;
+  }
+  let rtFrames = [];   // 5秒おきの [時刻, コマの番号]
+  setInterval(() => {
+    if (!tileset) return;
+    const bytes = rt ? RT_TILE_CACHE : TILE_CACHE;
+    if (tileset.cacheBytes !== bytes) tileset.cacheBytes = bytes;
+    if (!rt || !tileset.show || !tileset.root) { rtFrames = []; return; }
+    const now = performance.now();
+    rtFrames.push([now, scene.frameState.frameNumber]);
+    while (rtFrames.length > 1 && now - rtFrames[1][0] >= RT_SWEEP_SEC * 1000) rtFrames.shift();
+    if (now - rtFrames[0][0] >= RT_SWEEP_SEC * 1000) rtSweep(tileset, rtFrames[0][1]);
+  }, 5000);
   let rtFixH = null;   // 再生を押したときの向き（向き「固定」用）
   async function startRoute(fromFirst) {
     if (flying) { toast("飛行中は再生できません。", 1500); return; }
