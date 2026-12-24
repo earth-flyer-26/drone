@@ -1369,7 +1369,7 @@
     const k0 = rt && rt.ready ? rtNextIdx(rt) : Infinity;
     for (const [k, e] of rtSigns) if (k < k0 || k >= k0 + RT_SIGNS) { viewer.entities.remove(e); rtSigns.delete(k); }
     for (let k = k0; k < Math.min(k0 + RT_SIGNS, rtPts.length); k++) {
-      if (!rtSigns.has(k) && rtPts[k].h !== undefined) rtSigns.set(k, viewer.entities.add({ position: rtPos3(rtPts[k]), billboard: { ...rtSignImg(rtName(k)), verticalOrigin: Cesium.VerticalOrigin.BOTTOM, eyeOffset: new Cesium.Cartesian3(0, 0, -40) } }));
+      if (!rtSigns.has(k) && rtPts[k].h !== undefined) rtSigns.set(k, viewer.entities.add({ position: rtPos3(rtPts[k]), billboard: { ...rtSignImg(rtName(k)), verticalOrigin: Cesium.VerticalOrigin.BOTTOM, disableDepthTestDistance: Infinity } }));
       if (rtSigns.has(k)) rtSigns.get(k).billboard.scale = k === k0 ? 1 : 0.75;
     }
   }
